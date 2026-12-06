@@ -98,6 +98,7 @@ export function parseBoostEntry(entry, { isSeenId, rememberId }) {
     if (!amount && !hasVisibleRuns(runs)) return null;
     if (dedupeKey) rememberId(dedupeKey);
     return {
+      id: msgId || uid || undefined,
       kind: 'superchat',
       amount,
       accentColor,
@@ -117,6 +118,7 @@ export function parseBoostEntry(entry, { isSeenId, rememberId }) {
     if (!amount && !stickerUrl) return null;
     if (dedupeKey) rememberId(dedupeKey);
     return {
+      id: msgId || uid || undefined,
       kind: 'supersticker',
       amount,
       stickerUrl,
@@ -134,6 +136,7 @@ export function parseBoostEntry(entry, { isSeenId, rememberId }) {
     if (!headerText && !hasVisibleRuns(runs)) return null;
     if (dedupeKey) rememberId(dedupeKey);
     return {
+      id: msgId || uid || undefined,
       kind: 'membership',
       badgeText: headerText || 'メンバーシップ',
       accentColor: DEFAULT_ACCENT_MEMBERSHIP,
@@ -151,6 +154,7 @@ export function parseBoostEntry(entry, { isSeenId, rememberId }) {
     if (!hasVisibleRuns(runs)) return null;
     if (dedupeKey) rememberId(dedupeKey);
     return {
+      id: msgId || uid || undefined,
       kind: 'membership',
       badgeText: entry.classList.contains('bst-sponsorship-purchase') ? 'ギフト' : 'メンバー',
       accentColor: DEFAULT_ACCENT_MEMBERSHIP,
@@ -164,6 +168,7 @@ export function parseBoostEntry(entry, { isSeenId, rememberId }) {
   if (!hasVisibleRuns(runs)) return null;
   if (dedupeKey) rememberId(dedupeKey);
   return {
+    id: msgId || uid || undefined,
     kind: 'normal',
     runs,
   };
@@ -183,7 +188,7 @@ export function parseStandardEntry(node, { isSeenId, rememberId }) {
     const runs = extractRuns(bodyEl);
     if (!hasVisibleRuns(runs)) return null;
     if (dedupeKey) rememberId(dedupeKey);
-    return { kind: 'normal', runs };
+    return { id: msgId || undefined, kind: 'normal', runs };
   }
 
   if (tag === 'YT-LIVE-CHAT-PAID-MESSAGE-RENDERER') {
@@ -197,7 +202,7 @@ export function parseStandardEntry(node, { isSeenId, rememberId }) {
       DEFAULT_ACCENT_SUPERCHAT;
     if (!amount && !hasVisibleRuns(runs)) return null;
     if (dedupeKey) rememberId(dedupeKey);
-    return { kind: 'superchat', amount, accentColor, runs };
+    return { id: msgId || undefined, kind: 'superchat', amount, accentColor, runs };
   }
 
   if (tag === 'YT-LIVE-CHAT-PAID-STICKER-RENDERER') {
@@ -211,7 +216,14 @@ export function parseStandardEntry(node, { isSeenId, rememberId }) {
       DEFAULT_ACCENT_SUPERCHAT;
     if (!amount && !stickerUrl) return null;
     if (dedupeKey) rememberId(dedupeKey);
-    return { kind: 'supersticker', amount, stickerUrl, accentColor, runs: [] };
+    return {
+      id: msgId || undefined,
+      kind: 'supersticker',
+      amount,
+      stickerUrl,
+      accentColor,
+      runs: [],
+    };
   }
 
   if (tag === 'YT-LIVE-CHAT-MEMBERSHIP-ITEM-RENDERER') {
@@ -224,6 +236,7 @@ export function parseStandardEntry(node, { isSeenId, rememberId }) {
     if (!headerPrimary && !headerSub && !hasVisibleRuns(runs)) return null;
     if (dedupeKey) rememberId(dedupeKey);
     return {
+      id: msgId || undefined,
       kind: 'membership',
       badgeText,
       accentColor: DEFAULT_ACCENT_MEMBERSHIP,
@@ -241,6 +254,7 @@ export function parseStandardEntry(node, { isSeenId, rememberId }) {
     if (!hasVisibleRuns(runs)) return null;
     if (dedupeKey) rememberId(dedupeKey);
     return {
+      id: msgId || undefined,
       kind: 'membership',
       badgeText: tag.includes('PURCHASE') ? 'ギフト' : 'メンバー',
       accentColor: DEFAULT_ACCENT_MEMBERSHIP,

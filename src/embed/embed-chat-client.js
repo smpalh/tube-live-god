@@ -1,12 +1,62 @@
 // ---------------------------------------------------------------------------
-// BRANCH 1B: Direct InnerTube Live Chat & Archive Replay Client (Holodex Embeds)
+// BRANCH 1B: Direct InnerTube Live Chat & Archive Replay Client
+//            (Holodex Embeds + YouTube Watch Hidden-Chat Fallback)
 // ---------------------------------------------------------------------------
 
+import { getPageWindow } from '../optimizer/page-env.js';
 import { EMBED_SLICE_INTERVAL_MS, MAX_WAAPI_DELAY_MS } from '../shared/constants.js';
 import { clamp, extractJsonObjectAfter, extractVideoIdFromUrl } from '../shared/utils.js';
 import { parseInnerTubeChatItem, parseInnerTubeContinuations } from './innertube-parser.js';
 
-export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActive, onMessages }) {
+const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+function readCookie(name) {
+  try {
+    const raw = typeof document !== 'undefined' ? document.cookie : '';
+    if (!raw) return '';
+    const prefix = `${name}=`;
+    const parts = raw.split(';');
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i].trim();
+      if (part.startsWith(prefix)) {
+        return part.slice(prefix.length);
+      }
+    }
+  } catch {
+    // ignore cookie access restrictions
+  }
+  return '';
+}
+
+async function buildSapisidHash(origin) {
+  const sapisid = readCookie('SAPISID') || readCookie('__Secure-3PAPISID');
+  if (!sapisid) return '';
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || typeof subtle.digest !== 'function' || typeof TextEncoder !== 'function') {
+    return '';
+  }
+  try {
+    const ts = Math.floor(Date.now() / 1000);
+    const data = new TextEncoder().encode(`${ts} ${sapisid} ${origin}`);
+    const digest = await subtle.digest('SHA-1', data);
+    const bytes = new Uint8Array(digest);
+    let hex = '';
+    for (let i = 0; i < bytes.length; i++) {
+      hex += bytes[i].toString(16).padStart(2, '0');
+    }
+    return `SAPISIDHASH ${ts}_${hex}`;
+  } catch {
+    return '';
+  }
+}
+
+export function createEmbedChatClient({
+  isEmbed = true,
+  getVideoEl,
+  getPlayerEl,
+  isIngestionActive,
+  onMessages,
+}) {
   const MAX_SEEN_IDS = 2000;
   const seenIds = new Set();
 
@@ -21,6 +71,8 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
   let visitorData = '';
   let hl = '';
   let gl = '';
+  let authUser = '';
+  let delegatedSessionId = '';
 
   let initialContinuation = '';
   let nextContinuation = '';
@@ -93,36 +145,67 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
       const m = text.match(/"GL"\s*:\s*"([^"]+)"/);
       if (m) gl = m[1];
     }
+    if (!authUser) {
+      const m = text.match(/"SESSION_INDEX"\s*:\s*"([^"]+)"/);
+      if (m) authUser = m[1];
+    }
+    if (!delegatedSessionId) {
+      const m = text.match(/"DELEGATED_SESSION_ID"\s*:\s*"([^"]+)"/);
+      if (m) delegatedSessionId = m[1];
+    }
+  }
+
+  function readConfigFromYtcfg(cfg) {
+    if (!cfg || typeof cfg.get !== 'function') return;
+    if (!apiKey) apiKey = cfg.get('INNERTUBE_API_KEY') || '';
+    if (!clientVersion) {
+      const rawVer = cfg.get('INNERTUBE_CLIENT_VERSION') || '';
+      if (rawVer) clientVersion = normalizeWebClientVersion(rawVer);
+    }
+    if (!visitorData) visitorData = cfg.get('VISITOR_DATA') || '';
+    if (!hl) hl = cfg.get('HL') || '';
+    if (!gl) gl = cfg.get('GL') || '';
+    if (!authUser) {
+      const idx = cfg.get('SESSION_INDEX');
+      if (idx !== undefined && idx !== null && idx !== '') {
+        authUser = String(idx);
+      }
+    }
+    if (!delegatedSessionId) {
+      delegatedSessionId = cfg.get('DELEGATED_SESSION_ID') || '';
+    }
   }
 
   function ensureClientConfig() {
     if (apiKey && clientVersion) return;
 
-    // Try direct ytcfg if accessible
+    // Try page-world ytcfg first (handles UserScript sandbox via unsafeWindow), then globalThis
     try {
-      const cfg = globalThis.ytcfg;
-      if (cfg && typeof cfg.get === 'function') {
-        if (!apiKey) apiKey = cfg.get('INNERTUBE_API_KEY') || '';
-        if (!clientVersion) {
-          const rawVer = cfg.get('INNERTUBE_CLIENT_VERSION') || '';
-          if (rawVer) clientVersion = normalizeWebClientVersion(rawVer);
-        }
-        if (!visitorData) visitorData = cfg.get('VISITOR_DATA') || '';
-        if (!hl) hl = cfg.get('HL') || '';
-        if (!gl) gl = cfg.get('GL') || '';
+      const pageWin = getPageWindow();
+      if (pageWin && pageWin.ytcfg) {
+        readConfigFromYtcfg(pageWin.ytcfg);
       }
     } catch {
       // ignore sandboxed ytcfg access error
     }
-
-    // Scan inline <script> elements (sandbox-safe, no unsafeWindow needed)
     if (!apiKey || !clientVersion) {
-      const scripts = document.scripts;
-      for (let i = 0; i < scripts.length; i++) {
-        const text = scripts[i].textContent;
-        if (!text || !text.includes('INNERTUBE_API_KEY')) continue;
-        readConfigFromText(text);
-        if (apiKey && clientVersion) break;
+      try {
+        readConfigFromYtcfg(globalThis.ytcfg);
+      } catch {
+        // ignore sandboxed ytcfg access error
+      }
+    }
+
+    // Scan inline <script> elements (sandbox-safe fallback)
+    if (!apiKey || !clientVersion) {
+      const scripts = typeof document !== 'undefined' ? document.scripts : null;
+      if (scripts) {
+        for (let i = 0; i < scripts.length; i++) {
+          const text = scripts[i].textContent;
+          if (!text || !text.includes('INNERTUBE_API_KEY')) continue;
+          readConfigFromText(text);
+          if (apiKey && clientVersion) break;
+        }
       }
     }
 
@@ -243,13 +326,32 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
     const query = apiKey
       ? `?key=${encodeURIComponent(apiKey)}&prettyPrint=false`
       : '?prettyPrint=false';
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-YouTube-Client-Name': '1',
+      'X-YouTube-Client-Version': clientVersion,
+    };
+
+    if (!isEmbed && window.location.origin === 'https://www.youtube.com') {
+      const authHeader = await buildSapisidHash('https://www.youtube.com');
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      if (authHeader) {
+        headers.Authorization = authHeader;
+        headers['X-Origin'] = 'https://www.youtube.com';
+        if (authUser) {
+          headers['X-Goog-AuthUser'] = authUser;
+        }
+        if (delegatedSessionId) {
+          headers['X-Goog-PageId'] = delegatedSessionId;
+        }
+      }
+    }
+
     const res = await youtubeRequest(`/youtubei/v1/${endpoint}${query}`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-YouTube-Client-Name': '1',
-        'X-YouTube-Client-Version': clientVersion,
-      },
+      headers,
       body: JSON.stringify(Object.assign({ context: buildWebContext() }, payload)),
       signal,
     });
@@ -334,17 +436,42 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
 
   function detectCurrentVideoId() {
     const player = getPlayerEl();
+
+    if (!isEmbed) {
+      const urlId = extractVideoIdFromUrl(window.location.href);
+      if (urlId) return urlId;
+
+      if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+        const flexyId = document.querySelector('ytd-watch-flexy')?.getAttribute?.('video-id') || '';
+        if (VIDEO_ID_RE.test(flexyId)) return flexyId;
+      }
+
+      try {
+        const pagePlayer = getPageWindow()?.document?.getElementById?.('movie_player') || player;
+        const playerVid = pagePlayer?.getVideoData?.()?.video_id || '';
+        if (VIDEO_ID_RE.test(playerVid)) return playerVid;
+      } catch {
+        // ignore
+      }
+
+      if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+        const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute?.('href');
+        const canonicalId = extractVideoIdFromUrl(canonical || '');
+        if (canonicalId) return canonicalId;
+      }
+    }
+
     const selectors =
       'a.ytp-title-link, a.ytp-youtube-button, #player-controls a[href*="watch?v="], #player-controls a[href*="youtu.be/"]';
     const scope = document;
-    if (player) {
+    if (player && typeof player.querySelectorAll === 'function') {
       const playerLinks = player.querySelectorAll('a.ytp-title-link, a.ytp-youtube-button');
       for (let i = 0; i < playerLinks.length; i++) {
         const id = extractVideoIdFromUrl(playerLinks[i].getAttribute('href') || '');
         if (id) return id;
       }
     }
-    if (typeof scope.querySelectorAll === 'function') {
+    if (scope && typeof scope.querySelectorAll === 'function') {
       const links = scope.querySelectorAll(selectors);
       for (let i = 0; i < links.length; i++) {
         const id = extractVideoIdFromUrl(links[i].getAttribute('href') || '');
@@ -360,7 +487,12 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
     // Single/small batch -> emit on next rAF immediately
     if (items.length <= 2) {
       enqueueOnNextFrame(
-        items.map((it, idx) => Object.assign({}, it.msg, { delayMs: idx * 90 })),
+        items.map((it, idx) =>
+          Object.assign({}, it.msg, {
+            id: it.id || undefined,
+            delayMs: idx * 90,
+          }),
+        ),
         gen,
       );
       return;
@@ -385,6 +517,7 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
             ? clamp((it.timestampUsec - minTs) / (maxTs - minTs), 0, 1)
             : idx / Math.max(1, items.length - 1);
         return Object.assign({}, it.msg, {
+          id: it.id || undefined,
           delayMs: clamp(Math.round(ratio * targetSpreadMs), 0, MAX_WAAPI_DELAY_MS),
         });
       });
@@ -404,6 +537,7 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
       const bucketIdx = Math.floor(relMs / EMBED_SLICE_INTERVAL_MS);
       const withinBucketMs = Math.round(relMs - bucketIdx * EMBED_SLICE_INTERVAL_MS);
       const msg = Object.assign({}, it.msg, {
+        id: it.id || undefined,
         delayMs: clamp(withinBucketMs, 0, MAX_WAAPI_DELAY_MS),
       });
       if (!buckets.has(bucketIdx)) {
@@ -538,8 +672,12 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
     return Math.max(0, Math.floor(video.currentTime * 1000));
   }
 
-  async function fetchReplayChunk(gen, { isSeek = false, targetOffsetMs = 0 } = {}) {
+  async function fetchReplayChunk(
+    gen,
+    { isSeek = false, targetOffsetMs = 0, _retriedSeek = false } = {},
+  ) {
     if (!running || gen !== generation || replayFetching) return;
+    const usedSeekToken = Boolean(isSeek && seekContinuation);
     const token = isSeek ? seekContinuation || initialContinuation : nextContinuation;
     if (!token) {
       replayEnded = true;
@@ -605,9 +743,34 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
 
           // Skip messages far behind current playback position (e.g. pre-seek history window)
           if (offsetMs < nowMs - 1500) continue;
-          replayQueue.push({ offsetMs, msg: parsed.msg });
+          replayQueue.push({
+            offsetMs,
+            msg: Object.assign({}, parsed.msg, { id: parsed.id || undefined }),
+          });
           addedFutureCount++;
         }
+      }
+
+      // Reload continuations often ignore playerOffsetMs and return the beginning of the VOD
+      // along with the first playerSeekContinuationData token. Immediately jump to nowMs once we have it.
+      if (
+        !_retriedSeek &&
+        seekContinuation &&
+        nowMs > 5000 &&
+        maxOffsetInChunk < nowMs - 5000 &&
+        (!usedSeekToken || maxOffsetInChunk < nowMs - 15000)
+      ) {
+        seenIds.clear();
+        replayQueue = [];
+        replayFetchedUntilMs = -Infinity;
+        replayEnded = false;
+        replayEmptyStreak = 0;
+        fetchReplayChunk(gen, {
+          isSeek: true,
+          targetOffsetMs: nowMs,
+          _retriedSeek: true,
+        });
+        return;
       }
 
       replayFetchedUntilMs = maxOffsetInChunk;
@@ -714,6 +877,7 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
     replayTickId = setInterval(() => tickReplay(gen), 220);
 
     if (doInitialSeek) {
+      seenIds.clear();
       replayQueue = [];
       replayFetchedUntilMs = -Infinity;
       replayEnded = false;

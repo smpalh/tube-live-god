@@ -423,6 +423,7 @@ export function createVirtualChatController({
   let mountedHostEl = null;
 
   let viewportHeight = 480;
+  let wasHiddenBySize = false;
   let autoScroll = true;
   let needsBottomSnap = true;
   let lastScrollTop = 0;
@@ -577,7 +578,7 @@ export function createVirtualChatController({
     viewportEl.addEventListener(
       'scroll',
       () => {
-        if (!viewportEl) return;
+        if (!viewportEl || viewportEl.clientHeight <= 0) return;
         const curScrollTop = viewportEl.scrollTop;
         const prevScrollTop = lastScrollTop;
         lastScrollTop = curScrollTop;
@@ -733,14 +734,20 @@ export function createVirtualChatController({
     if (!resizeObserver && typeof ResizeObserver === 'function') {
       resizeObserver = new ResizeObserver((entries) => {
         const rect = entries[0]?.contentRect;
-        if (!rect || rect.height <= 0) return;
+        if (!rect || rect.height <= 0) {
+          wasHiddenBySize = true;
+          return;
+        }
         const nextH = Math.round(rect.height);
-        if (nextH !== viewportHeight) {
+        const restoredFromHidden = wasHiddenBySize;
+        wasHiddenBySize = false;
+        if (nextH !== viewportHeight || restoredFromHidden) {
           viewportHeight = nextH;
-          if (autoScroll) {
+          if (autoScroll || restoredFromHidden) {
+            autoScroll = true;
             needsBottomSnap = true;
           }
-          // Width change may change wrapping heights; invalidate cached measurements cleanly
+          // Width or visibility change may change wrapping heights; invalidate cached measurements cleanly
           for (let i = 0; i < model.items.length; i++) {
             model.items[i].measured = false;
           }
@@ -785,6 +792,18 @@ export function createVirtualChatController({
       mountIntoHost();
     }
     if (!isMounted || !viewportEl || !spacerEl || doc.hidden) return;
+
+    const liveViewportH = viewportEl.clientHeight;
+    if (liveViewportH <= 0) {
+      wasHiddenBySize = true;
+      return;
+    }
+    if (liveViewportH !== viewportHeight) {
+      viewportHeight = liveViewportH;
+      if (autoScroll) {
+        needsBottomSnap = true;
+      }
+    }
 
     const totalBefore = model.getTotalHeight();
     spacerEl.style.height = `${totalBefore}px`;
@@ -1243,6 +1262,25 @@ export function createVirtualChatController({
     }
   }
 
+  function refreshViewport() {
+    if (!rootEl || !rootEl.isConnected) {
+      mountIntoHost();
+    }
+    if (!viewportEl) return;
+    const liveH = viewportEl.clientHeight;
+    if (liveH > 0) {
+      viewportHeight = liveH;
+      wasHiddenBySize = false;
+    }
+    if (autoScroll) {
+      needsBottomSnap = true;
+    }
+    for (let i = 0; i < model.items.length; i++) {
+      model.items[i].measured = false;
+    }
+    scheduleRender();
+  }
+
   function start() {
     if (doc.readyState === 'loading') {
       doc.addEventListener('DOMContentLoaded', startMountWatcher, { once: true });
@@ -1281,6 +1319,7 @@ export function createVirtualChatController({
     syncPlaybackClock,
     handleSeek,
     applyDesignSettings,
+    refreshViewport,
     getStats: () => ({
       historyCount: model.items.length,
       renderedDomRows: activeRows.size,

@@ -417,6 +417,7 @@
 			if (!amount && !hasVisibleRuns(runs)) return null;
 			if (dedupeKey) rememberId(dedupeKey);
 			return {
+				id: msgId || uid || void 0,
 				kind: "superchat",
 				amount,
 				accentColor,
@@ -430,6 +431,7 @@
 			if (!amount && !stickerUrl) return null;
 			if (dedupeKey) rememberId(dedupeKey);
 			return {
+				id: msgId || uid || void 0,
 				kind: "supersticker",
 				amount,
 				stickerUrl,
@@ -443,6 +445,7 @@
 			if (!headerText && !hasVisibleRuns(runs)) return null;
 			if (dedupeKey) rememberId(dedupeKey);
 			return {
+				id: msgId || uid || void 0,
 				kind: "membership",
 				badgeText: headerText || "メンバーシップ",
 				accentColor: DEFAULT_ACCENT_MEMBERSHIP,
@@ -454,6 +457,7 @@
 			if (!hasVisibleRuns(runs)) return null;
 			if (dedupeKey) rememberId(dedupeKey);
 			return {
+				id: msgId || uid || void 0,
 				kind: "membership",
 				badgeText: entry.classList.contains("bst-sponsorship-purchase") ? "ギフト" : "メンバー",
 				accentColor: DEFAULT_ACCENT_MEMBERSHIP,
@@ -464,6 +468,7 @@
 		if (!hasVisibleRuns(runs)) return null;
 		if (dedupeKey) rememberId(dedupeKey);
 		return {
+			id: msgId || uid || void 0,
 			kind: "normal",
 			runs
 		};
@@ -479,6 +484,7 @@
 			if (!hasVisibleRuns(runs)) return null;
 			if (dedupeKey) rememberId(dedupeKey);
 			return {
+				id: msgId || void 0,
 				kind: "normal",
 				runs
 			};
@@ -491,6 +497,7 @@
 			if (!amount && !hasVisibleRuns(runs)) return null;
 			if (dedupeKey) rememberId(dedupeKey);
 			return {
+				id: msgId || void 0,
 				kind: "superchat",
 				amount,
 				accentColor,
@@ -506,6 +513,7 @@
 			if (!amount && !stickerUrl) return null;
 			if (dedupeKey) rememberId(dedupeKey);
 			return {
+				id: msgId || void 0,
 				kind: "supersticker",
 				amount,
 				stickerUrl,
@@ -522,6 +530,7 @@
 			if (!headerPrimary && !headerSub && !hasVisibleRuns(runs)) return null;
 			if (dedupeKey) rememberId(dedupeKey);
 			return {
+				id: msgId || void 0,
 				kind: "membership",
 				badgeText,
 				accentColor: DEFAULT_ACCENT_MEMBERSHIP,
@@ -534,6 +543,7 @@
 			if (!hasVisibleRuns(runs)) return null;
 			if (dedupeKey) rememberId(dedupeKey);
 			return {
+				id: msgId || void 0,
 				kind: "membership",
 				badgeText: tag.includes("PURCHASE") ? "ギフト" : "メンバー",
 				accentColor: DEFAULT_ACCENT_MEMBERSHIP,
@@ -882,6 +892,7 @@
 		let mountObserverMode = "none";
 		let mountedHostEl = null;
 		let viewportHeight = 480;
+		let wasHiddenBySize = false;
 		let autoScroll = true;
 		let needsBottomSnap = true;
 		let lastScrollTop = 0;
@@ -1005,7 +1016,7 @@
 				if (scrollBtnEl) scrollBtnEl.hidden = false;
 			}, { passive: true });
 			viewportEl.addEventListener("scroll", () => {
-				if (!viewportEl) return;
+				if (!viewportEl || viewportEl.clientHeight <= 0) return;
 				const curScrollTop = viewportEl.scrollTop;
 				const prevScrollTop = lastScrollTop;
 				lastScrollTop = curScrollTop;
@@ -1102,11 +1113,19 @@
 			if (!resizeObserver && typeof ResizeObserver === "function") {
 				resizeObserver = new ResizeObserver((entries) => {
 					const rect = entries[0]?.contentRect;
-					if (!rect || rect.height <= 0) return;
+					if (!rect || rect.height <= 0) {
+						wasHiddenBySize = true;
+						return;
+					}
 					const nextH = Math.round(rect.height);
-					if (nextH !== viewportHeight) {
+					const restoredFromHidden = wasHiddenBySize;
+					wasHiddenBySize = false;
+					if (nextH !== viewportHeight || restoredFromHidden) {
 						viewportHeight = nextH;
-						if (autoScroll) needsBottomSnap = true;
+						if (autoScroll || restoredFromHidden) {
+							autoScroll = true;
+							needsBottomSnap = true;
+						}
 						for (let i = 0; i < model.items.length; i++) model.items[i].measured = false;
 						scheduleRender();
 					}
@@ -1133,6 +1152,15 @@
 			flushPendingAdds();
 			if (rootEl && !rootEl.isConnected) mountIntoHost();
 			if (!isMounted || !viewportEl || !spacerEl || doc.hidden) return;
+			const liveViewportH = viewportEl.clientHeight;
+			if (liveViewportH <= 0) {
+				wasHiddenBySize = true;
+				return;
+			}
+			if (liveViewportH !== viewportHeight) {
+				viewportHeight = liveViewportH;
+				if (autoScroll) needsBottomSnap = true;
+			}
 			const totalBefore = model.getTotalHeight();
 			spacerEl.style.height = `${totalBefore}px`;
 			if (autoScroll && needsBottomSnap) {
@@ -1457,6 +1485,18 @@
 				scheduleRender();
 			}
 		}
+		function refreshViewport() {
+			if (!rootEl || !rootEl.isConnected) mountIntoHost();
+			if (!viewportEl) return;
+			const liveH = viewportEl.clientHeight;
+			if (liveH > 0) {
+				viewportHeight = liveH;
+				wasHiddenBySize = false;
+			}
+			if (autoScroll) needsBottomSnap = true;
+			for (let i = 0; i < model.items.length; i++) model.items[i].measured = false;
+			scheduleRender();
+		}
 		function start() {
 			if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", startMountWatcher, { once: true });
 			else startMountWatcher();
@@ -1490,6 +1530,7 @@
 			syncPlaybackClock,
 			handleSeek,
 			applyDesignSettings,
+			refreshViewport,
 			getStats: () => ({
 				historyCount: model.items.length,
 				renderedDomRows: activeRows.size,
@@ -1561,7 +1602,10 @@
 					if (!data) return;
 					if (data["__ytFlowChat"] === true) {
 						if (data.type === "CHAT_CONTROL") {
-							parentActive = Boolean(data.active);
+							const nextActive = Boolean(data.active);
+							const becameActive = !parentActive && nextActive;
+							parentActive = nextActive;
+							if (becameActive) virtualChat.refreshViewport();
 							return;
 						}
 						if (data.type === "CHAT_SEEK") {
@@ -3495,7 +3539,38 @@
 		};
 	}
 	// src/embed/embed-chat-client.js
-	function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActive, onMessages }) {
+	var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+	function readCookie(name) {
+		try {
+			const raw = typeof document !== "undefined" ? document.cookie : "";
+			if (!raw) return "";
+			const prefix = `${name}=`;
+			const parts = raw.split(";");
+			for (let i = 0; i < parts.length; i++) {
+				const part = parts[i].trim();
+				if (part.startsWith(prefix)) return part.slice(prefix.length);
+			}
+		} catch {}
+		return "";
+	}
+	async function buildSapisidHash(origin) {
+		const sapisid = readCookie("SAPISID") || readCookie("__Secure-3PAPISID");
+		if (!sapisid) return "";
+		const subtle = globalThis.crypto?.subtle;
+		if (!subtle || typeof subtle.digest !== "function" || typeof TextEncoder !== "function") return "";
+		try {
+			const ts = Math.floor(Date.now() / 1e3);
+			const data = new TextEncoder().encode(`${ts} ${sapisid} ${origin}`);
+			const digest = await subtle.digest("SHA-1", data);
+			const bytes = new Uint8Array(digest);
+			let hex = "";
+			for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, "0");
+			return `SAPISIDHASH ${ts}_${hex}`;
+		} catch {
+			return "";
+		}
+	}
+	function createEmbedChatClient({ isEmbed = true, getVideoEl, getPlayerEl, isIngestionActive, onMessages }) {
 		const MAX_SEEN_IDS = 2e3;
 		const seenIds = /* @__PURE__ */ new Set();
 		let currentVideoId = "";
@@ -3508,6 +3583,8 @@
 		let visitorData = "";
 		let hl = "";
 		let gl = "";
+		let authUser = "";
+		let delegatedSessionId = "";
 		let initialContinuation = "";
 		let nextContinuation = "";
 		let seekContinuation = "";
@@ -3567,25 +3644,43 @@
 				const m = text.match(/"GL"\s*:\s*"([^"]+)"/);
 				if (m) gl = m[1];
 			}
+			if (!authUser) {
+				const m = text.match(/"SESSION_INDEX"\s*:\s*"([^"]+)"/);
+				if (m) authUser = m[1];
+			}
+			if (!delegatedSessionId) {
+				const m = text.match(/"DELEGATED_SESSION_ID"\s*:\s*"([^"]+)"/);
+				if (m) delegatedSessionId = m[1];
+			}
+		}
+		function readConfigFromYtcfg(cfg) {
+			if (!cfg || typeof cfg.get !== "function") return;
+			if (!apiKey) apiKey = cfg.get("INNERTUBE_API_KEY") || "";
+			if (!clientVersion) {
+				const rawVer = cfg.get("INNERTUBE_CLIENT_VERSION") || "";
+				if (rawVer) clientVersion = normalizeWebClientVersion(rawVer);
+			}
+			if (!visitorData) visitorData = cfg.get("VISITOR_DATA") || "";
+			if (!hl) hl = cfg.get("HL") || "";
+			if (!gl) gl = cfg.get("GL") || "";
+			if (!authUser) {
+				const idx = cfg.get("SESSION_INDEX");
+				if (idx !== void 0 && idx !== null && idx !== "") authUser = String(idx);
+			}
+			if (!delegatedSessionId) delegatedSessionId = cfg.get("DELEGATED_SESSION_ID") || "";
 		}
 		function ensureClientConfig() {
 			if (apiKey && clientVersion) return;
 			try {
-				const cfg = globalThis.ytcfg;
-				if (cfg && typeof cfg.get === "function") {
-					if (!apiKey) apiKey = cfg.get("INNERTUBE_API_KEY") || "";
-					if (!clientVersion) {
-						const rawVer = cfg.get("INNERTUBE_CLIENT_VERSION") || "";
-						if (rawVer) clientVersion = normalizeWebClientVersion(rawVer);
-					}
-					if (!visitorData) visitorData = cfg.get("VISITOR_DATA") || "";
-					if (!hl) hl = cfg.get("HL") || "";
-					if (!gl) gl = cfg.get("GL") || "";
-				}
+				const pageWin = getPageWindow();
+				if (pageWin && pageWin.ytcfg) readConfigFromYtcfg(pageWin.ytcfg);
+			} catch {}
+			if (!apiKey || !clientVersion) try {
+				readConfigFromYtcfg(globalThis.ytcfg);
 			} catch {}
 			if (!apiKey || !clientVersion) {
-				const scripts = document.scripts;
-				for (let i = 0; i < scripts.length; i++) {
+				const scripts = typeof document !== "undefined" ? document.scripts : null;
+				if (scripts) for (let i = 0; i < scripts.length; i++) {
 					const text = scripts[i].textContent;
 					if (!text || !text.includes("INNERTUBE_API_KEY")) continue;
 					readConfigFromText(text);
@@ -3681,13 +3776,25 @@
 		}
 		async function postInnerTube(endpoint, payload, signal) {
 			ensureClientConfig();
-			const res = await youtubeRequest(`/youtubei/v1/${endpoint}${apiKey ? `?key=${encodeURIComponent(apiKey)}&prettyPrint=false` : "?prettyPrint=false"}`, {
+			const query = apiKey ? `?key=${encodeURIComponent(apiKey)}&prettyPrint=false` : "?prettyPrint=false";
+			const headers = {
+				"Content-Type": "application/json",
+				"X-YouTube-Client-Name": "1",
+				"X-YouTube-Client-Version": clientVersion
+			};
+			if (!isEmbed && window.location.origin === "https://www.youtube.com") {
+				const authHeader = await buildSapisidHash("https://www.youtube.com");
+				if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+				if (authHeader) {
+					headers.Authorization = authHeader;
+					headers["X-Origin"] = "https://www.youtube.com";
+					if (authUser) headers["X-Goog-AuthUser"] = authUser;
+					if (delegatedSessionId) headers["X-Goog-PageId"] = delegatedSessionId;
+				}
+			}
+			const res = await youtubeRequest(`/youtubei/v1/${endpoint}${query}`, {
 				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					"X-YouTube-Client-Name": "1",
-					"X-YouTube-Client-Version": clientVersion
-				},
+				headers,
 				body: JSON.stringify(Object.assign({ context: buildWebContext() }, payload)),
 				signal
 			});
@@ -3758,16 +3865,32 @@
 		}
 		function detectCurrentVideoId() {
 			const player = getPlayerEl();
+			if (!isEmbed) {
+				const urlId = extractVideoIdFromUrl(window.location.href);
+				if (urlId) return urlId;
+				if (typeof document !== "undefined" && typeof document.querySelector === "function") {
+					const flexyId = document.querySelector("ytd-watch-flexy")?.getAttribute?.("video-id") || "";
+					if (VIDEO_ID_RE.test(flexyId)) return flexyId;
+				}
+				try {
+					const playerVid = (getPageWindow()?.document?.getElementById?.("movie_player") || player)?.getVideoData?.()?.video_id || "";
+					if (VIDEO_ID_RE.test(playerVid)) return playerVid;
+				} catch {}
+				if (typeof document !== "undefined" && typeof document.querySelector === "function") {
+					const canonicalId = extractVideoIdFromUrl(document.querySelector("link[rel=\"canonical\"]")?.getAttribute?.("href") || "");
+					if (canonicalId) return canonicalId;
+				}
+			}
 			const selectors = "a.ytp-title-link, a.ytp-youtube-button, #player-controls a[href*=\"watch?v=\"], #player-controls a[href*=\"youtu.be/\"]";
 			const scope = document;
-			if (player) {
+			if (player && typeof player.querySelectorAll === "function") {
 				const playerLinks = player.querySelectorAll("a.ytp-title-link, a.ytp-youtube-button");
 				for (let i = 0; i < playerLinks.length; i++) {
 					const id = extractVideoIdFromUrl(playerLinks[i].getAttribute("href") || "");
 					if (id) return id;
 				}
 			}
-			if (typeof scope.querySelectorAll === "function") {
+			if (scope && typeof scope.querySelectorAll === "function") {
 				const links = scope.querySelectorAll(selectors);
 				for (let i = 0; i < links.length; i++) {
 					const id = extractVideoIdFromUrl(links[i].getAttribute("href") || "");
@@ -3779,7 +3902,10 @@
 		function dispatchLiveItemsSmoothly(items, windowMs, gen) {
 			if (!items || items.length === 0) return;
 			if (items.length <= 2) {
-				enqueueOnNextFrame(items.map((it, idx) => Object.assign({}, it.msg, { delayMs: idx * 90 })), gen);
+				enqueueOnNextFrame(items.map((it, idx) => Object.assign({}, it.msg, {
+					id: it.id || void 0,
+					delayMs: idx * 90
+				})), gen);
 				return;
 			}
 			let minTs = 1e400;
@@ -3796,7 +3922,10 @@
 			if (targetSpreadMs <= 480) {
 				enqueueOnNextFrame(items.map((it, idx) => {
 					const ratio = spanMs > 0 && it.timestampUsec > 0 ? clamp((it.timestampUsec - minTs) / (maxTs - minTs), 0, 1) : idx / Math.max(1, items.length - 1);
-					return Object.assign({}, it.msg, { delayMs: clamp(Math.round(ratio * targetSpreadMs), 0, 600) });
+					return Object.assign({}, it.msg, {
+						id: it.id || void 0,
+						delayMs: clamp(Math.round(ratio * targetSpreadMs), 0, 600)
+					});
 				}), gen);
 				return;
 			}
@@ -3806,7 +3935,10 @@
 				const relMs = (spanMs > 0 && it.timestampUsec > 0 ? clamp((it.timestampUsec - minTs) / (maxTs - minTs), 0, 1) : i / Math.max(1, items.length - 1)) * targetSpreadMs;
 				const bucketIdx = Math.floor(relMs / 480);
 				const withinBucketMs = Math.round(relMs - bucketIdx * 480);
-				const msg = Object.assign({}, it.msg, { delayMs: clamp(withinBucketMs, 0, 600) });
+				const msg = Object.assign({}, it.msg, {
+					id: it.id || void 0,
+					delayMs: clamp(withinBucketMs, 0, 600)
+				});
 				if (!buckets.has(bucketIdx)) buckets.set(bucketIdx, [msg]);
 				else buckets.get(bucketIdx).push(msg);
 			}
@@ -3902,8 +4034,9 @@
 			if (!video || !Number.isFinite(video.currentTime)) return 0;
 			return Math.max(0, Math.floor(video.currentTime * 1e3));
 		}
-		async function fetchReplayChunk(gen, { isSeek = false, targetOffsetMs = 0 } = {}) {
+		async function fetchReplayChunk(gen, { isSeek = false, targetOffsetMs = 0, _retriedSeek = false } = {}) {
 			if (!running || gen !== generation || replayFetching) return;
+			const usedSeekToken = Boolean(isSeek && seekContinuation);
 			const token = isSeek ? seekContinuation || initialContinuation : nextContinuation;
 			if (!token) {
 				replayEnded = true;
@@ -3953,10 +4086,23 @@
 						if (offsetMs < nowMs - 1500) continue;
 						replayQueue.push({
 							offsetMs,
-							msg: parsed.msg
+							msg: Object.assign({}, parsed.msg, { id: parsed.id || void 0 })
 						});
 						addedFutureCount++;
 					}
+				}
+				if (!_retriedSeek && seekContinuation && nowMs > 5e3 && maxOffsetInChunk < nowMs - 5e3 && (!usedSeekToken || maxOffsetInChunk < nowMs - 15e3)) {
+					seenIds.clear();
+					replayQueue = [];
+					replayFetchedUntilMs = -1e400;
+					replayEnded = false;
+					replayEmptyStreak = 0;
+					fetchReplayChunk(gen, {
+						isSeek: true,
+						targetOffsetMs: nowMs,
+						_retriedSeek: true
+					});
+					return;
 				}
 				replayFetchedUntilMs = maxOffsetInChunk;
 				if (replayQueue.length > 1) replayQueue.sort((a, b) => a.offsetMs - b.offsetMs);
@@ -4027,6 +4173,7 @@
 			lastReplayVideoMs = nowMs;
 			replayTickId = setInterval(() => tickReplay(gen), 220);
 			if (doInitialSeek) {
+				seenIds.clear();
 				replayQueue = [];
 				replayFetchedUntilMs = -1e400;
 				replayEnded = false;
@@ -6720,6 +6867,418 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			syncSettingsPanelUI
 		};
 	}
+	// src/player/watch-chat-state.js
+	var LIVE_CHAT_SRC_RE = /\/live_chat(?:_replay)?(?:[?#]|$)/i;
+	var CHAT_CONTAINER_SELECTORS = [
+		"#chat-container",
+		"#panels-full-bleed-container",
+		"#secondary-inner"
+	];
+	var PENDING_FALLBACK_DELAY_MS = 2e3;
+	var NAV_RECHECK_DELAYS_MS = [
+		250,
+		900,
+		2200
+	];
+	function queryAll(root, selector) {
+		if (!root || typeof root.querySelectorAll !== "function") return [];
+		try {
+			return Array.from(root.querySelectorAll(selector));
+		} catch {
+			return [];
+		}
+	}
+	function isElementHiddenInline(el) {
+		if (!el) return true;
+		if (el.hidden === true || typeof el.hasAttribute === "function" && el.hasAttribute("hidden")) return true;
+		if (el.style && el.style.display === "none") return true;
+		return false;
+	}
+	function isHostCollapsed(host) {
+		if (!host) return false;
+		if (typeof host.hasAttribute === "function" && host.hasAttribute("collapsed")) return true;
+		return Boolean(host.collapsed === true);
+	}
+	function hasShowHideControl(host) {
+		if (!host || typeof host.querySelector !== "function") return false;
+		return Boolean(host.querySelector("#show-hide-button button, #show-hide-button yt-button-shape, #show-hide-button a"));
+	}
+	function getLiveChatRendererFromWatchData(data, expectedVideoId) {
+		if (!data || typeof data !== "object") return null;
+		if (expectedVideoId) {
+			const dataVid = data.currentVideoEndpoint?.watchEndpoint?.videoId || data.videoDetails?.videoId || "";
+			if (dataVid && dataVid !== expectedVideoId) return null;
+		}
+		return data.contents?.twoColumnWatchNextResults?.conversationBar?.liveChatRenderer || null;
+	}
+	function hasPageLiveChatData({ doc = document, pageWin = null, videoId = "" } = {}) {
+		const win = pageWin || getPageWindow();
+		if (doc && typeof doc.querySelector === "function") {
+			try {
+				const flexy = doc.querySelector("ytd-watch-flexy");
+				if (flexy) {
+					const flexyVid = flexy.getAttribute?.("video-id") || "";
+					if (!videoId || !flexyVid || flexyVid === videoId) {
+						const candidates = [
+							flexy.data,
+							flexy.__data?.watchNextData,
+							flexy.__data?.data
+						];
+						for (let i = 0; i < candidates.length; i++) if (getLiveChatRendererFromWatchData(candidates[i], videoId)) return true;
+					}
+				}
+			} catch {}
+			const hosts = queryAll(doc, "ytd-live-chat-frame");
+			for (let i = 0; i < hosts.length; i++) try {
+				const hostData = hosts[i].data || hosts[i].__data?.data || null;
+				if (hostData && typeof hostData === "object") {
+					if (hostData.continuations || hostData.header || hostData.isReplay !== void 0 || hostData.liveChatRenderer) return true;
+				}
+			} catch {}
+		}
+		try {
+			const initial = win?.ytInitialData;
+			if (initial && typeof initial === "object") {
+				const initVid = initial.currentVideoEndpoint?.watchEndpoint?.videoId || "";
+				if ((!videoId || initVid === videoId) && getLiveChatRendererFromWatchData(initial, videoId)) return true;
+			}
+		} catch {}
+		return false;
+	}
+	function isLiveChatIframeActive(iframe) {
+		if (!iframe || iframe.isConnected === false) return false;
+		if (isElementHiddenInline(iframe)) return false;
+		const src = (typeof iframe.getAttribute === "function" ? iframe.getAttribute("src") : "") || iframe.src || "";
+		if (!LIVE_CHAT_SRC_RE.test(src)) return false;
+		try {
+			if ("contentWindow" in iframe) {
+				const cw = iframe.contentWindow;
+				if (!cw || cw.closed) return false;
+			}
+		} catch {
+			return false;
+		}
+		const host = typeof iframe.closest === "function" ? iframe.closest("ytd-live-chat-frame") : null;
+		if (host) {
+			if (isHostCollapsed(host) || isElementHiddenInline(host)) return false;
+		}
+		const panel = typeof iframe.closest === "function" ? iframe.closest("ytd-engagement-panel-section-list-renderer") : null;
+		if (panel) {
+			if ((typeof panel.getAttribute === "function" ? panel.getAttribute("visibility") : "") === "ENGAGEMENT_PANEL_VISIBILITY_HIDDEN" || isElementHiddenInline(panel)) return false;
+		}
+		return true;
+	}
+	function isLiveBroadcastIndicatorActive({ playerEl = null, videoEl = null, pathname = "" } = {}) {
+		if (typeof pathname === "string" && (pathname.startsWith("/live/") || pathname.endsWith("/live"))) return true;
+		if (playerEl && typeof playerEl.querySelector === "function") {
+			const badge = playerEl.querySelector(".ytp-live-badge");
+			if (badge && !isElementHiddenInline(badge) && !badge.disabled) try {
+				if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+					const disp = window.getComputedStyle(badge).display;
+					if (disp && disp !== "none") return true;
+				} else return true;
+			} catch {
+				return true;
+			}
+		}
+		if (videoEl && videoEl.readyState >= 1 && !Number.isFinite(videoEl.duration)) return true;
+		return false;
+	}
+	/**
+	* Pure inspector returning the current watch page chat state:
+	* - 'iframe-active': visible /live_chat* iframe is active -> use existing chat-frame bridge
+	* - 'hidden-with-chat': chat is explicitly collapsed/hidden on a chat-capable video -> start direct fallback now
+	* - 'pending': chat frame is expanded/loading or chat-capable page hasn't mounted chat iframe yet -> wait briefly
+	* - 'no-chat': regular video without chat -> do nothing (zero requests)
+	*/
+	function inspectWatchChatState({ doc = document, pageWin = null, playerEl = null, videoEl = null, videoId = "", pathname = typeof window !== "undefined" ? window.location.pathname : "" } = {}) {
+		const iframes = queryAll(doc, "iframe#chatframe");
+		for (let i = 0; i < iframes.length; i++) if (isLiveChatIframeActive(iframes[i])) return {
+			state: "iframe-active",
+			chatHosts: queryAll(doc, "ytd-live-chat-frame"),
+			iframes
+		};
+		const chatHosts = queryAll(doc, "ytd-live-chat-frame");
+		const isFullscreen = Boolean(doc && doc.fullscreenElement);
+		let cachedPageHasChat = null;
+		const checkPageHasChat = () => {
+			if (cachedPageHasChat === null) cachedPageHasChat = hasPageLiveChatData({
+				doc,
+				pageWin,
+				videoId
+			});
+			return cachedPageHasChat;
+		};
+		let hasCollapsedHost = false;
+		let hasExpandedHost = false;
+		for (let i = 0; i < chatHosts.length; i++) {
+			const host = chatHosts[i];
+			const hidden = isElementHiddenInline(host);
+			const collapsed = isHostCollapsed(host);
+			const panel = typeof host.closest === "function" ? host.closest("ytd-engagement-panel-section-list-renderer") : null;
+			const panelHidden = Boolean(panel && (typeof panel.getAttribute === "function" && panel.getAttribute("visibility") === "ENGAGEMENT_PANEL_VISIBILITY_HIDDEN" || isElementHiddenInline(panel)));
+			if (collapsed || panelHidden) {
+				if (!hidden || checkPageHasChat() || isFullscreen && hasShowHideControl(host)) hasCollapsedHost = true;
+			} else if (!hidden) hasExpandedHost = true;
+		}
+		if (hasCollapsedHost) return {
+			state: "hidden-with-chat",
+			chatHosts,
+			iframes
+		};
+		if (hasExpandedHost) return {
+			state: "pending",
+			chatHosts,
+			iframes
+		};
+		if (checkPageHasChat() || isLiveBroadcastIndicatorActive({
+			playerEl,
+			videoEl,
+			pathname
+		})) return {
+			state: "pending",
+			chatHosts,
+			iframes
+		};
+		return {
+			state: "no-chat",
+			chatHosts,
+			iframes
+		};
+	}
+	/**
+	* Lightweight event/MutationObserver monitor for official YouTube watch pages.
+	* Watches only chat host containers & `ytd-live-chat-frame` attributes (zero subtree churn).
+	*/
+	function createWatchChatMonitor({ doc = document, pageWin = null, getPlayerEl = () => null, getVideoEl = () => null, getVideoId = () => "", isWatchPage = () => true, pendingDelayMs = PENDING_FALLBACK_DELAY_MS, onFallbackChange = () => {} } = {}) {
+		let active = false;
+		let useDirectFallback = false;
+		let pendingTimerId = null;
+		let evalRafId = 0;
+		let navTimers = [];
+		let containerObserver = null;
+		let hostObserver = null;
+		let observedContainers = /* @__PURE__ */ new Set();
+		let observedHosts = /* @__PURE__ */ new Set();
+		let observedIframes = /* @__PURE__ */ new Set();
+		function clearPendingTimer() {
+			if (pendingTimerId !== null) {
+				clearTimeout(pendingTimerId);
+				pendingTimerId = null;
+			}
+		}
+		function clearNavTimers() {
+			for (let i = 0; i < navTimers.length; i++) clearTimeout(navTimers[i]);
+			navTimers = [];
+		}
+		function setFallback(next) {
+			const boolNext = Boolean(next);
+			if (useDirectFallback === boolNext) return;
+			useDirectFallback = boolNext;
+			onFallbackChange(useDirectFallback);
+		}
+		function sameElementSet(prevSet, nextList) {
+			if (prevSet.size !== nextList.length) return false;
+			for (let i = 0; i < nextList.length; i++) if (!prevSet.has(nextList[i])) return false;
+			return true;
+		}
+		function syncObservers(chatHosts, iframes) {
+			if (!active || typeof MutationObserver !== "function") return;
+			const containers = [];
+			for (let i = 0; i < CHAT_CONTAINER_SELECTORS.length; i++) {
+				const el = doc?.querySelector?.(CHAT_CONTAINER_SELECTORS[i]);
+				if (el) containers.push(el);
+			}
+			if (!sameElementSet(observedContainers, containers)) {
+				if (containerObserver) {
+					containerObserver.disconnect();
+					containerObserver = null;
+				}
+				observedContainers = new Set(containers);
+				if (containers.length > 0) {
+					containerObserver = new MutationObserver(scheduleEvaluate);
+					for (let i = 0; i < containers.length; i++) containerObserver.observe(containers[i], { childList: true });
+				}
+			}
+			const hostsChanged = !sameElementSet(observedHosts, chatHosts);
+			const iframesChanged = !sameElementSet(observedIframes, iframes);
+			if (hostsChanged || iframesChanged) {
+				if (hostObserver) {
+					hostObserver.disconnect();
+					hostObserver = null;
+				}
+				observedHosts = new Set(chatHosts);
+				observedIframes = new Set(iframes);
+				if (chatHosts.length > 0 || iframes.length > 0) {
+					hostObserver = new MutationObserver(scheduleEvaluate);
+					const observedPanels = /* @__PURE__ */ new Set();
+					for (let i = 0; i < chatHosts.length; i++) {
+						hostObserver.observe(chatHosts[i], {
+							attributes: true,
+							attributeFilter: [
+								"collapsed",
+								"hidden",
+								"style"
+							],
+							childList: true,
+							subtree: true
+						});
+						const panel = typeof chatHosts[i].closest === "function" ? chatHosts[i].closest("ytd-engagement-panel-section-list-renderer") : null;
+						if (panel && !observedPanels.has(panel)) {
+							observedPanels.add(panel);
+							hostObserver.observe(panel, {
+								attributes: true,
+								attributeFilter: [
+									"visibility",
+									"hidden",
+									"style"
+								]
+							});
+						}
+					}
+					for (let i = 0; i < iframes.length; i++) {
+						hostObserver.observe(iframes[i], {
+							attributes: true,
+							attributeFilter: [
+								"src",
+								"hidden",
+								"style"
+							]
+						});
+						const parent = iframes[i].parentElement;
+						if (parent && !observedHosts.has(parent) && !observedContainers.has(parent)) hostObserver.observe(parent, { childList: true });
+					}
+				}
+			}
+		}
+		function evaluateNow() {
+			if (!active || !isWatchPage()) {
+				clearPendingTimer();
+				setFallback(false);
+				return;
+			}
+			const result = inspectWatchChatState({
+				doc,
+				pageWin,
+				playerEl: getPlayerEl(),
+				videoEl: getVideoEl(),
+				videoId: getVideoId(),
+				pathname: typeof window !== "undefined" ? window.location.pathname : ""
+			});
+			syncObservers(result.chatHosts, result.iframes);
+			if (result.state === "iframe-active") {
+				clearPendingTimer();
+				setFallback(false);
+				return;
+			}
+			if (result.state === "hidden-with-chat") {
+				clearPendingTimer();
+				setFallback(true);
+				return;
+			}
+			if (result.state === "pending") {
+				if (!useDirectFallback && pendingTimerId === null) pendingTimerId = setTimeout(() => {
+					pendingTimerId = null;
+					if (!active || !isWatchPage()) return;
+					const recheck = inspectWatchChatState({
+						doc,
+						pageWin,
+						playerEl: getPlayerEl(),
+						videoEl: getVideoEl(),
+						videoId: getVideoId(),
+						pathname: typeof window !== "undefined" ? window.location.pathname : ""
+					});
+					syncObservers(recheck.chatHosts, recheck.iframes);
+					if (recheck.state === "iframe-active" || recheck.state === "no-chat") setFallback(false);
+					else setFallback(true);
+				}, pendingDelayMs);
+				return;
+			}
+			clearPendingTimer();
+			setFallback(false);
+		}
+		function scheduleEvaluate() {
+			if (!active) return;
+			if (evalRafId) return;
+			if (typeof requestAnimationFrame === "function") evalRafId = requestAnimationFrame(() => {
+				evalRafId = 0;
+				evaluateNow();
+			});
+			else evaluateNow();
+		}
+		function onFullscreenChange() {
+			scheduleEvaluate();
+		}
+		function scheduleNavRechecks() {
+			clearNavTimers();
+			for (let i = 0; i < NAV_RECHECK_DELAYS_MS.length; i++) {
+				const id = setTimeout(() => {
+					navTimers = navTimers.filter((t) => t !== id);
+					evaluateNow();
+				}, NAV_RECHECK_DELAYS_MS[i]);
+				navTimers.push(id);
+			}
+		}
+		function start() {
+			if (!active) {
+				active = true;
+				doc?.addEventListener?.("fullscreenchange", onFullscreenChange);
+				scheduleNavRechecks();
+			}
+			evaluateNow();
+		}
+		function resetForNavigation() {
+			clearPendingTimer();
+			clearNavTimers();
+			setFallback(false);
+			if (active) scheduleNavRechecks();
+		}
+		function notifyChatFrameReady() {
+			clearPendingTimer();
+			if (!active) return;
+			const result = inspectWatchChatState({
+				doc,
+				pageWin,
+				playerEl: getPlayerEl(),
+				videoEl: getVideoEl(),
+				videoId: getVideoId(),
+				pathname: typeof window !== "undefined" ? window.location.pathname : ""
+			});
+			syncObservers(result.chatHosts, result.iframes);
+			if (result.state === "hidden-with-chat") setFallback(true);
+			else setFallback(false);
+		}
+		function stop() {
+			active = false;
+			clearPendingTimer();
+			clearNavTimers();
+			if (evalRafId && typeof cancelAnimationFrame === "function") {
+				cancelAnimationFrame(evalRafId);
+				evalRafId = 0;
+			}
+			if (containerObserver) {
+				containerObserver.disconnect();
+				containerObserver = null;
+			}
+			if (hostObserver) {
+				hostObserver.disconnect();
+				hostObserver = null;
+			}
+			observedContainers.clear();
+			observedHosts.clear();
+			observedIframes.clear();
+			doc?.removeEventListener?.("fullscreenchange", onFullscreenChange);
+			setFallback(false);
+		}
+		return {
+			start,
+			stop,
+			evaluateNow,
+			resetForNavigation,
+			notifyChatFrameReady,
+			isFallbackActive: () => useDirectFallback
+		};
+	}
 	// src/player/player-frame.js
 	function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = null } = {}) {
 		let settings = loadSettings();
@@ -6860,7 +7419,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			settingsPanel
 		});
 		function reloadChatFrameForMode(nextOptVirtualChat) {
-			if (embedChatClient) return;
+			if (isEmbed) return;
 			if (postToChatFrame({
 				type: "CHAT_RELOAD_FOR_MODE",
 				optVirtualChat: nextOptVirtualChat
@@ -6907,19 +7466,49 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			if (videoEl && videoEl.paused) return false;
 			return true;
 		}
-		const embedChatClient = isEmbed ? createEmbedChatClient({
+		function getCurrentWatchVideoId() {
+			const fromUrl = extractVideoIdFromUrl(window.location.href);
+			if (fromUrl) return fromUrl;
+			const flexyId = document.querySelector("ytd-watch-flexy")?.getAttribute("video-id") || "";
+			if (flexyId) return flexyId;
+			return "";
+		}
+		let watchChatMonitor = null;
+		const directChatClient = createEmbedChatClient({
+			isEmbed,
 			getVideoEl: () => videoEl,
 			getPlayerEl: () => playerEl,
-			isIngestionActive: isChatIngestionActive,
+			isIngestionActive: () => isChatIngestionActive() && (isEmbed || Boolean(watchChatMonitor?.isFallbackActive())),
 			onMessages: (batch) => {
 				ensurePlayerAttached();
-				danmaku.enqueueComments(batch, false);
+				const uniqueBatch = filterUniqueFlowMessages(batch);
+				if (uniqueBatch.length > 0) danmaku.enqueueComments(uniqueBatch, false);
 			}
-		}) : null;
+		});
+		if (!isEmbed) watchChatMonitor = createWatchChatMonitor({
+			getPlayerEl: () => playerEl,
+			getVideoEl: () => videoEl,
+			getVideoId: getCurrentWatchVideoId,
+			isWatchPage: isWatchLikePage,
+			onFallbackChange: () => {
+				syncChatFrameState(true);
+			}
+		});
 		function resolveChatFrameWindow() {
 			let domWin = null;
 			try {
-				domWin = document.querySelector("iframe#chatframe")?.contentWindow || null;
+				const iframes = document.querySelectorAll("iframe#chatframe");
+				for (let i = 0; i < iframes.length; i++) if (isLiveChatIframeActive(iframes[i]) && iframes[i].contentWindow) {
+					domWin = iframes[i].contentWindow;
+					break;
+				}
+				if (!domWin) for (let i = 0; i < iframes.length; i++) {
+					const cw = iframes[i].contentWindow;
+					if (cw && !cw.closed) {
+						domWin = cw;
+						break;
+					}
+				}
 			} catch {
 				domWin = null;
 			}
@@ -6948,7 +7537,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			}
 		}
 		function postPlaybackSync(force = false) {
-			if (embedChatClient || !videoEl) return;
+			if (isEmbed || !videoEl) return;
 			const now = performance.now();
 			if (!force && now - lastPlaybackSyncPerf < 1500) return;
 			if (postToChatFrame({
@@ -6959,46 +7548,50 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			})) lastPlaybackSyncPerf = now;
 		}
 		function syncChatFrameState(force = false) {
-			if (embedChatClient) {
-				embedChatClient.sync();
+			if (isEmbed) {
+				directChatClient.sync();
 				return;
 			}
+			const useDirect = Boolean(watchChatMonitor?.isFallbackActive());
 			const active = isChatIngestionActive();
+			directChatClient.sync();
+			const iframeActive = active && !useDirect;
 			if (!resolveChatFrameWindow()) return;
-			if (!force && active === lastSentChatActive) return;
+			if (!force && iframeActive === lastSentChatActive) return;
 			if (postToChatFrame({
 				type: "CHAT_CONTROL",
-				active
-			})) lastSentChatActive = active;
+				active: iframeActive
+			})) lastSentChatActive = iframeActive;
 			if (force) postPlaybackSync(true);
 		}
 		function notifyChatFrameSeek(phase) {
-			if (embedChatClient) {
-				embedChatClient.handleSeek(phase);
+			if (isEmbed) {
+				directChatClient.handleSeek(phase);
 				return;
 			}
+			if (watchChatMonitor?.isFallbackActive()) directChatClient.handleSeek(phase);
 			postToChatFrame({
 				type: "CHAT_SEEK",
 				phase
 			});
 		}
 		function onEmbedVideoMetaChange() {
-			if (!embedChatClient) return;
-			if (embedChatClient.handleVideoChange()) {
+			if (!isEmbed) return;
+			if (directChatClient.handleVideoChange()) {
 				danmaku.clearAllComments();
 				danmaku.suppressFor(600);
 			}
 			if (videoChangeRecheckTimer) clearTimeout(videoChangeRecheckTimer);
 			videoChangeRecheckTimer = setTimeout(() => {
 				videoChangeRecheckTimer = null;
-				if (embedChatClient.handleVideoChange()) {
+				if (directChatClient.handleVideoChange()) {
 					danmaku.clearAllComments();
 					danmaku.suppressFor(600);
 				}
 			}, 450);
 		}
 		function observeEmbedTitleLinks(player) {
-			if (!embedChatClient) return;
+			if (!isEmbed) return;
 			if (titleLinkObserver) {
 				titleLinkObserver.disconnect();
 				titleLinkObserver = null;
@@ -7008,7 +7601,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			for (const elLink of document.querySelectorAll("#player-controls a[href*=\"watch?v=\"], #player-controls a[href*=\"youtu.be/\"]")) targets.add(elLink);
 			if (targets.size === 0) return;
 			titleLinkObserver = new MutationObserver(() => {
-				if (embedChatClient.handleVideoChange()) {
+				if (directChatClient.handleVideoChange()) {
 					danmaku.clearAllComments();
 					danmaku.suppressFor(600);
 				}
@@ -7108,7 +7701,8 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 				titleLinkObserver.disconnect();
 				titleLinkObserver = null;
 			}
-			if (embedChatClient) embedChatClient.destroy();
+			if (watchChatMonitor) watchChatMonitor.stop();
+			directChatClient.destroy();
 			if (resizeObserver) {
 				resizeObserver.disconnect();
 				resizeObserver = null;
@@ -7178,7 +7772,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			if (isEmbed) {
 				observeEmbedTitleLinks(playerEl);
 				syncChatFrameState();
-			}
+			} else if (watchChatMonitor) watchChatMonitor.start();
 			let controlBarReady = false;
 			try {
 				controlBarReady = playerUI.ensureControlBarButton();
@@ -7233,6 +7827,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 				}
 			}
 			if (data.type === "CHAT_FRAME_READY") {
+				watchChatMonitor?.notifyChatFrameReady();
 				ensurePlayerAttached();
 				syncChatFrameState(true);
 				return;
@@ -7271,6 +7866,10 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			syncChatFrameState();
 			settingsPanel.syncSettingsPanelUI();
 		});
+		if (!isEmbed) window.addEventListener("yt-navigate-start", () => {
+			watchChatMonitor?.resetForNavigation();
+			directChatClient.sync();
+		});
 		window.addEventListener("yt-navigate-finish", () => {
 			seenFlowMsgIds.clear();
 			danmaku.clearAllComments();
@@ -7278,10 +7877,13 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			lastSentChatActive = null;
 			danmaku.suppressFor(800);
 			if (isWatchLikePage()) {
+				watchChatMonitor?.resetForNavigation();
+				directChatClient.handleVideoChange();
 				startPlayerBootstrap();
 				setTimeout(() => {
 					if (isWatchLikePage()) {
 						attachToPlayer();
+						watchChatMonitor?.evaluateNow();
 						syncChatFrameState(true);
 					}
 				}, 250);

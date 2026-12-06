@@ -96,7 +96,12 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
         // Our own player <-> chat control channel
         if (data[MSG_FLAG] === true) {
           if (data.type === 'CHAT_CONTROL') {
-            parentActive = Boolean(data.active);
+            const nextActive = Boolean(data.active);
+            const becameActive = !parentActive && nextActive;
+            parentActive = nextActive;
+            if (becameActive) {
+              virtualChat.refreshViewport();
+            }
             return;
           }
           if (data.type === 'CHAT_SEEK') {
