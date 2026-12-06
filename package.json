@@ -1,0 +1,16 @@
+{
+  "name": "youtube-flow-chat",
+  "version": "2.2.3",
+  "private": true,
+  "type": "module",
+  "description": "Flow YouTube Live / Archive chat messages across the video player like Niconico Douga.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "test": "node --test test/*.test.js",
+    "check": "node --check youtube-flow-chat.user.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

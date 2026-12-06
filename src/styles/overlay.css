@@ -1,0 +1,96 @@
+/* Danmaku Overlay Container (Compositor-driven WAAPI) */
+#ytfc-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 25;
+  contain: layout style size paint;
+  isolation: isolate;
+  transform: translateZ(0);
+  user-select: none;
+  -webkit-user-select: none;
+}
+#ytfc-overlay.ytfc-hidden {
+  display: none;
+}
+
+/* Individual Flowing Comment */
+.ytfc-comment {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  white-space: nowrap;
+  line-height: 1.2;
+  font-weight: 700;
+  font-family: var(--ytfc-font-family);
+  font-size: var(--ytfc-font-size);
+  color: var(--ytfc-text-color);
+  text-shadow: var(--ytfc-text-shadow);
+  contain: layout style;
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  pointer-events: none;
+}
+.ytfc-comment.ytfc-text-only {
+  display: block;
+  opacity: var(--ytfc-opacity);
+}
+.ytfc-comment .ytfc-text,
+.ytfc-comment .ytfc-badge-pill,
+.ytfc-comment img.ytfc-sticker {
+  opacity: var(--ytfc-opacity);
+}
+.ytfc-comment .ytfc-std-emoji,
+.ytfc-comment img.ytfc-emoji:not(.ytfc-custom-emoji) {
+  opacity: var(--ytfc-standard-emoji-opacity);
+}
+.ytfc-comment img.ytfc-emoji {
+  height: 1.18em;
+  width: auto;
+  vertical-align: -0.2em;
+  object-fit: contain;
+  display: inline-block;
+}
+.ytfc-comment img.ytfc-emoji.ytfc-custom-emoji {
+  opacity: var(--ytfc-custom-emoji-opacity);
+}
+.ytfc-comment img.ytfc-sticker {
+  height: 1.75em;
+  width: auto;
+  vertical-align: middle;
+  object-fit: contain;
+  display: inline-block;
+}
+
+/* Super Chat / Super Sticker / Membership Pill Styling */
+.ytfc-comment.ytfc-superchat,
+.ytfc-comment.ytfc-supersticker,
+.ytfc-comment.ytfc-membership {
+  padding: 0.1em 0.48em;
+  border-radius: 0.36em;
+  border: 2px solid color-mix(in srgb, var(--ytfc-accent, #1e88e5) calc(var(--ytfc-opacity) * 100%), transparent);
+  background-color: rgba(24, 24, 24, 0.86);
+  background-color: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--ytfc-accent, #1e88e5) 72%, rgba(0, 0, 0, 0.85)) calc(var(--ytfc-opacity) * 100%),
+    transparent
+  );
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.38);
+  color: #ffffff;
+}
+.ytfc-badge-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.04em 0.36em;
+  margin-right: 0.12em;
+  border-radius: 0.24em;
+  background: rgba(0, 0, 0, 0.34);
+  font-size: 0.84em;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}

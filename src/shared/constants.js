@@ -1,0 +1,93 @@
+// ---------------------------------------------------------------------------
+// Constants & Default Settings
+// ---------------------------------------------------------------------------
+
+export const STORAGE_KEY = 'ytfc_settings_v1';
+export const MSG_FLAG = '__ytFlowChat';
+export const MAX_CONCURRENT_COMMENTS = 120;
+export const BATCH_FLUSH_INTERVAL_MS = 180;
+export const EMBED_SLICE_INTERVAL_MS = 480;
+export const MAX_WAAPI_DELAY_MS = 600;
+export const MAX_WIDTH_CACHE = 4000;
+export const MAX_EMOJI_CACHE = 100;
+export const MAX_TEXT_NODE_POOL = 120;
+export const DEFAULT_ACCENT_SUPERCHAT = '#1e88e5';
+export const DEFAULT_ACCENT_MEMBERSHIP = '#0f9d58';
+
+export const FONT_PRESETS = [
+  {
+    id: 'gothic',
+    label: 'システム標準ゴシック',
+    value: 'system-ui, "Yu Gothic UI", "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif',
+  },
+  {
+    id: 'meiryo',
+    label: 'メイリオ',
+    value: '"Meiryo", "Yu Gothic UI", sans-serif',
+  },
+  {
+    id: 'yugothic',
+    label: '游ゴシック',
+    value: '"Yu Gothic", "YuGothic", "Hiragino Kaku Gothic ProN", sans-serif',
+  },
+  {
+    id: 'noto',
+    label: 'Noto Sans JP',
+    value: '"Noto Sans JP", "Yu Gothic UI", sans-serif',
+  },
+  {
+    id: 'mspgothic',
+    label: 'MS Pゴシック',
+    value: '"MS PGothic", "Hiragino Kaku Gothic ProN", sans-serif',
+  },
+  {
+    id: 'mincho',
+    label: '明朝体',
+    value: '"Yu Mincho", "YuMincho", "Hiragino Mincho ProN", serif',
+  },
+  {
+    id: 'rounded',
+    label: '丸ゴシック',
+    value: '"Hiragino Maru Gothic ProN", "Rounded Mplus 1c", "BIZ UDGothic", sans-serif',
+  },
+  {
+    id: 'mono',
+    label: '等幅フォント',
+    value: '"BIZ UDGothic", "Consolas", "SFMono-Regular", monospace',
+  },
+];
+
+export const COLOR_PRESETS = [
+  { label: '白', value: '#ffffff' },
+  { label: '黄', value: '#fff176' },
+  { label: '水色', value: '#80deea' },
+  { label: '薄緑', value: '#a5d6a7' },
+  { label: 'ピンク', value: '#f48fb1' },
+  { label: '橙', value: '#ffcc80' },
+  { label: '赤', value: '#ff8a80' },
+  { label: '金', value: '#ffd54f' },
+];
+
+export const AREA_PRESETS = [
+  { label: '100%（全画面）', value: 100 },
+  { label: '75%（上部 3/4）', value: 75 },
+  { label: '50%（上半分）', value: 50 },
+  { label: '35%（上部 1/3）', value: 35 },
+];
+
+export const DEFAULT_SETTINGS = Object.freeze({
+  enabled: true,
+  showSuperChat: true,
+  showMembership: true,
+  fontPreset: 'gothic',
+  customFont: '',
+  sizeMode: 'auto', // 'auto' | 'fixed'
+  fontSize: 34, // 16..72 (base px at 720p in 'auto', literal px in 'fixed')
+  textColor: '#ffffff',
+  shadowSize: 2, // 0..6 (step 0.5)
+  opacity: 0.9, // 0.1..1.0 (text & standard elements)
+  standardEmojiOpacity: 0.9, // 0.0..1.0 (standard emojis: YouTube std emoji imgs & Unicode emojis)
+  customEmojiOpacity: 0.9, // 0.0..1.0 (YouTube custom emojis)
+  duration: 6.0, // 3.0..12.0 seconds
+  displayArea: 100, // 35..100 %
+});

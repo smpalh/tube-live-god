@@ -1,0 +1,387 @@
+// ---------------------------------------------------------------------------
+// Danmaku Engine (Zero-Reflow Write-Only WAAPI + Pure-JS Virtual Timeline)
+// ---------------------------------------------------------------------------
+
+import {
+  DEFAULT_ACCENT_MEMBERSHIP,
+  MAX_CONCURRENT_COMMENTS,
+  MAX_WAAPI_DELAY_MS,
+} from '../shared/constants.js';
+import { computeFontFamily } from '../shared/settings.js';
+import { clamp } from '../shared/utils.js';
+import { buildCommentElement } from './comment-builder.js';
+
+const PREVIEW_CUSTOM_EMOJI_URI =
+  'data:image/svg+xml;charset=utf-8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28">' +
+      '<circle cx="14" cy="14" r="13" fill="#ffca28" stroke="#222" stroke-width="1.5"/>' +
+      '<circle cx="9.5" cy="11.5" r="2" fill="#222"/>' +
+      '<circle cx="18.5" cy="11.5" r="2" fill="#222"/>' +
+      '<path d="M8.5 16.5c1.5 3 9.5 3 11 0" fill="none" stroke="#222" stroke-width="2" stroke-linecap="round"/>' +
+    '</svg>'
+  );
+
+export function createDanmakuEngine({
+  getSettings,
+  getPlayerEl,
+  getVideoEl,
+  getOverlayEl,
+  ensurePlayerDimensions,
+  getComputedFontSizePx,
+  metricsCache,
+}) {
+  // Virtual playback timeline (tracks video pause & playbackRate with zero C++/DOM bindings)
+  let timelineTimeMs = 0;
+  let timelineAnchorPerf = 0;
+  let timelineRate = 1;
+  let timelinePaused = false;
+  let suppressUntil = 0;
+
+  // Active flowing comments: Set<{ el, anim, lane, kind, width, velocity, durationMs, delayMs, startTime, useWallClock, poolable, finished }>
+  const activeComments = new Set();
+  let laneLastItem = [];
+  let overflowLaneCursor = 0;
+  let previewThrottleTimer = null;
+
+  function suppressFor(durationMs) {
+    suppressUntil = performance.now() + durationMs;
+  }
+
+  function advanceTimeline(perfNow = performance.now()) {
+    if (timelineAnchorPerf === 0) {
+      timelineAnchorPerf = perfNow;
+      return timelineTimeMs;
+    }
+    if (!timelinePaused) {
+      timelineTimeMs += (perfNow - timelineAnchorPerf) * timelineRate;
+    }
+    timelineAnchorPerf = perfNow;
+    return timelineTimeMs;
+  }
+
+  function disposeRecord(record) {
+    if (record.finished) return;
+    record.finished = true;
+    if (record.anim) {
+      try {
+        record.anim.onfinish = null;
+        record.anim.oncancel = null;
+        record.anim.cancel();
+      } catch {
+        // ignore
+      }
+      record.anim = null;
+    }
+    activeComments.delete(record);
+    if (laneLastItem[record.lane] === record) {
+      laneLastItem[record.lane] = null;
+    }
+    record.el.remove();
+    if (record.poolable) {
+      metricsCache.releasePlainTextNode(record.el);
+    }
+  }
+
+  function clearAllComments() {
+    for (const item of Array.from(activeComments)) {
+      disposeRecord(item);
+    }
+    activeComments.clear();
+    laneLastItem = [];
+    overflowLaneCursor = 0;
+  }
+
+  function clearCommentsByKind(kinds) {
+    const kindSet = new Set(kinds);
+    for (const item of Array.from(activeComments)) {
+      if (!kindSet.has(item.kind)) continue;
+      disposeRecord(item);
+    }
+  }
+
+  function syncPlaybackState() {
+    const videoEl = getVideoEl();
+    if (!videoEl) return;
+    advanceTimeline(performance.now());
+    timelinePaused = Boolean(videoEl.paused);
+    timelineRate = clamp(videoEl.playbackRate || 1, 0.25, 4);
+
+    for (const item of activeComments) {
+      if (item.useWallClock) continue;
+      try {
+        item.anim.playbackRate = timelineRate;
+        if (timelinePaused) {
+          item.anim.pause();
+        } else if (item.anim.playState === 'paused') {
+          item.anim.play();
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  function pickLane(itemWidth, durationMs, delayMs, laneCount, gapPx, playerWidth, tNow, perfNow) {
+    if (laneLastItem.length !== laneCount) {
+      const resized = new Array(laneCount).fill(null);
+      for (let i = 0; i < Math.min(laneLastItem.length, laneCount); i++) {
+        resized[i] = laneLastItem[i];
+      }
+      laneLastItem = resized;
+    }
+
+    const velocity = (playerWidth + itemWidth + 16) / durationMs;
+
+    // Pass 1: find topmost collision-free lane (pure JS timeline arithmetic — zero C++ bindings)
+    for (let i = 0; i < laneCount; i++) {
+      const prev = laneLastItem[i];
+      if (!prev || prev.finished) {
+        return i;
+      }
+      const prevNow = prev.useWallClock ? perfNow : tNow;
+      const prevElapsedAtCurrStart = prevNow - prev.startTime - prev.delayMs + delayMs;
+      if (prevElapsedAtCurrStart <= 0) continue;
+
+      const prevRightEdgeCleared = prev.velocity * prevElapsedAtCurrStart >= prev.width + gapPx;
+      if (!prevRightEdgeCleared) continue;
+
+      const prevRemaining = Math.max(0, prev.durationMs - prevElapsedAtCurrStart);
+      const willCatchUp = velocity * prevRemaining > playerWidth - gapPx;
+      if (!willCatchUp) {
+        return i;
+      }
+    }
+
+    // Pass 2: all lanes full -> Niconico-style controlled overlap (pick lane closest to clearing)
+    let bestLane = overflowLaneCursor % laneCount;
+    let bestProgress = -Infinity;
+    for (let i = 0; i < laneCount; i++) {
+      const prev = laneLastItem[i];
+      if (!prev || prev.finished) return i;
+      const prevNow = prev.useWallClock ? perfNow : tNow;
+      const progress = (prevNow - prev.startTime - prev.delayMs + delayMs) / prev.durationMs;
+      if (progress > bestProgress) {
+        bestProgress = progress;
+        bestLane = i;
+      }
+    }
+    overflowLaneCursor = (bestLane + 1) % laneCount;
+    return bestLane;
+  }
+
+  function evictOldestNormalComment() {
+    for (const old of activeComments) {
+      if (old.kind === 'normal') {
+        disposeRecord(old);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function canAcceptMessage(msg, isPreview) {
+    if (!isPreview) {
+      const settings = getSettings();
+      const videoEl = getVideoEl();
+      if (!settings.enabled || document.hidden) return false;
+      if (videoEl && videoEl.paused) return false;
+      if (performance.now() < suppressUntil) return false;
+      if ((msg.kind === 'superchat' || msg.kind === 'supersticker') && !settings.showSuperChat) {
+        return false;
+      }
+      if (msg.kind === 'membership' && !settings.showMembership) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function enqueueComments(messages, isPreview = false) {
+    const overlayEl = getOverlayEl();
+    const playerEl = getPlayerEl();
+    if (!overlayEl || !playerEl || !Array.isArray(messages) || messages.length === 0) return;
+
+    const dims = ensurePlayerDimensions();
+    if (!dims) return;
+    const { width: playerWidth, height: playerHeight } = dims;
+
+    const settings = getSettings();
+    const videoEl = getVideoEl();
+    const perfNow = performance.now();
+    const tNow = advanceTimeline(perfNow);
+
+    const fontPx = getComputedFontSizePx();
+    const fontFamily = computeFontFamily(settings);
+    const laneHeight = Math.round(fontPx * 1.32);
+    const topPadding = Math.max(6, Math.round(fontPx * 0.25));
+    const usableHeight = Math.max(laneHeight, playerHeight * (settings.displayArea / 100) - topPadding);
+    const laneCount = Math.max(1, Math.floor(usableHeight / laneHeight));
+    const gapPx = Math.max(18, Math.round(fontPx * 0.65));
+    const durationMs = settings.duration * 1000;
+    const rate = videoEl ? clamp(videoEl.playbackRate || 1, 0.25, 4) : 1;
+    const isPaused = Boolean(videoEl && videoEl.paused);
+
+    const frag = document.createDocumentFragment();
+    const staged = [];
+    let projectedCount = activeComments.size;
+
+    // Pure Write-Only Pass: measure width via Canvas/LRU cache (ZERO offsetWidth forced reflow!)
+    for (let i = 0; i < messages.length; i++) {
+      const msg = messages[i];
+      if (!msg || !canAcceptMessage(msg, isPreview)) continue;
+
+      if (projectedCount >= MAX_CONCURRENT_COMMENTS) {
+        if (msg.kind === 'normal' && !isPreview) {
+          continue;
+        }
+        if (evictOldestNormalComment()) {
+          projectedCount--;
+        }
+      }
+
+      const itemWidth = metricsCache.estimateCommentWidth(msg, fontPx, fontFamily);
+      const delayMs =
+        !isPreview && Number.isFinite(msg.delayMs)
+          ? clamp(msg.delayMs, 0, MAX_WAAPI_DELAY_MS)
+          : 0;
+      const lane = pickLane(itemWidth, durationMs, delayMs, laneCount, gapPx, playerWidth, tNow, perfNow);
+      const topY = topPadding + lane * laneHeight;
+      const built = buildCommentElement(msg, fontPx, settings, metricsCache);
+
+      const record = {
+        el: built.el,
+        anim: null,
+        lane,
+        kind: msg.kind,
+        width: itemWidth,
+        velocity: (playerWidth + itemWidth + 16) / durationMs,
+        durationMs,
+        delayMs,
+        startTime: isPreview ? perfNow : tNow,
+        useWallClock: Boolean(isPreview),
+        poolable: built.poolable,
+        finished: false,
+      };
+
+      // Reserve lane immediately so subsequent comments in the same 180ms batch avoid collision
+      laneLastItem[lane] = record;
+      frag.appendChild(built.el);
+      staged.push({ record, topY, isPreview });
+      projectedCount++;
+    }
+
+    if (staged.length === 0) return;
+
+    // Single batched DOM insertion for the entire 180ms window
+    overlayEl.appendChild(frag);
+
+    // Start Compositor-Thread WAAPI animations (native 60/120/144/240Hz refresh rate, zero JS loop)
+    for (let i = 0; i < staged.length; i++) {
+      const { record, topY, isPreview: preview } = staged[i];
+      const anim = record.el.animate(
+        [
+          { transform: `translate3d(${playerWidth}px, ${topY}px, 0)` },
+          { transform: `translate3d(${-record.width - 16}px, ${topY}px, 0)` },
+        ],
+        {
+          duration: record.durationMs,
+          delay: record.delayMs,
+          easing: 'linear',
+          fill: 'both',
+        }
+      );
+
+      anim.playbackRate = preview ? 1 : rate;
+      if (isPaused && !preview) {
+        anim.pause();
+      }
+
+      record.anim = anim;
+      activeComments.add(record);
+
+      const onDone = () => disposeRecord(record);
+      anim.onfinish = onDone;
+      anim.oncancel = onDone;
+    }
+  }
+
+  function spawnComment(msg, isPreview = false) {
+    enqueueComments([msg], isPreview);
+  }
+
+  function triggerPreviewComment(throttled = true) {
+    const fire = () => {
+      spawnComment(
+        {
+          kind: 'normal',
+          runs: [
+            { t: 'text', v: 'テストコメント：プレビュー ✨ ' },
+            { t: 'emoji', src: PREVIEW_CUSTOM_EMOJI_URI, alt: ':preview:', isCustom: true },
+          ],
+        },
+        true
+      );
+    };
+    if (!throttled) {
+      fire();
+      return;
+    }
+    if (previewThrottleTimer) return;
+    fire();
+    previewThrottleTimer = setTimeout(() => {
+      previewThrottleTimer = null;
+    }, 900);
+  }
+
+  function triggerFullDemoComments() {
+    const settings = getSettings();
+    spawnComment(
+      {
+        kind: 'normal',
+        runs: [
+          { t: 'text', v: '通常コメントのテスト表示です 8888 ✨ ' },
+          { t: 'emoji', src: PREVIEW_CUSTOM_EMOJI_URI, alt: ':preview:', isCustom: true },
+        ],
+      },
+      true
+    );
+    if (settings.showSuperChat) {
+      setTimeout(() => {
+        spawnComment(
+          {
+            kind: 'superchat',
+            amount: '¥1,000',
+            accentColor: '#e65100',
+            runs: [{ t: 'text', v: 'スーパーチャットのテスト表示！' }],
+          },
+          true
+        );
+      }, 280);
+    }
+    if (settings.showMembership) {
+      setTimeout(() => {
+        spawnComment(
+          {
+            kind: 'membership',
+            badgeText: 'メンバー歴 6か月',
+            accentColor: DEFAULT_ACCENT_MEMBERSHIP,
+            runs: [{ t: 'text', v: 'メンバーシップのテスト表示です！' }],
+          },
+          true
+        );
+      }, 560);
+    }
+  }
+
+  return {
+    suppressFor,
+    clearAllComments,
+    clearCommentsByKind,
+    syncPlaybackState,
+    enqueueComments,
+    spawnComment,
+    triggerPreviewComment,
+    triggerFullDemoComments,
+  };
+}

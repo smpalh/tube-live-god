@@ -1,0 +1,725 @@
+// ---------------------------------------------------------------------------
+// BRANCH 2: Top Frame / Holodex Embed (Video Overlay, Danmaku Engine & Settings)
+// ---------------------------------------------------------------------------
+
+import { createEmbedChatClient } from '../embed/embed-chat-client.js';
+import { MSG_FLAG, STORAGE_KEY } from '../shared/constants.js';
+import { el } from '../shared/dom.js';
+import {
+  buildNiconicoTextShadow,
+  computeFontFamily,
+  loadSettings,
+  sanitizeSettings,
+  saveSettings,
+} from '../shared/settings.js';
+import { injectStyles } from '../styles/inject.js';
+import { createDanmakuEngine } from './danmaku-engine.js';
+import { createMetricsCache } from './metrics-cache.js';
+import { createPlayerUIController } from './player-ui.js';
+import { createSettingsPanelController } from './settings-panel.js';
+
+export function initPlayerFrame({ isEmbed = false } = {}) {
+  let settings = loadSettings();
+  // In Holodex embeds (including Multiview), default to OFF and keep ON/OFF independent per iframe window
+  // while continuing to share visual/filter settings globally.
+  let persistedEnabled = settings.enabled;
+  if (isEmbed) {
+    settings = Object.assign({}, settings, { enabled: false });
+  }
+
+  let playerEl = null;
+  let videoEl = null;
+  let overlayEl = null;
+  let resizeObserver = null;
+  let bootstrapObserver = null;
+  let bootstrapTimeoutId = null;
+  let titleLinkObserver = null;
+  let videoChangeRecheckTimer = null;
+
+  let playerWidth = 0;
+  let playerHeight = 0;
+  let chatFrameWindow = null;
+  let lastSentChatActive = null;
+  let overlayStyleCache = null;
+
+  const metricsCache = createMetricsCache();
+
+  // -------------------------------------------------------------------------
+  // Computed Visual Metrics & Overlay Style Sync
+  // -------------------------------------------------------------------------
+
+  function getComputedFontSizePx() {
+    if (settings.sizeMode === 'fixed') {
+      return settings.fontSize;
+    }
+    const h = playerHeight || 720;
+    return Math.max(12, Math.round(h * (settings.fontSize / 720)));
+  }
+
+  function applyOverlayStyles(force = false) {
+    if (!overlayEl) return;
+    if (force || !overlayStyleCache || overlayStyleCache.el !== overlayEl) {
+      overlayStyleCache = {
+        el: overlayEl,
+        enabled: null,
+        fontFamily: null,
+        fontSize: null,
+        textColor: null,
+        opacity: null,
+        stdEmojiOpacity: null,
+        customEmojiOpacity: null,
+        shadowSize: null,
+      };
+    }
+
+    const c = overlayStyleCache;
+    if (c.enabled !== settings.enabled) {
+      c.enabled = settings.enabled;
+      overlayEl.classList.toggle('ytfc-hidden', !settings.enabled);
+    }
+
+    const fontFamily = computeFontFamily(settings);
+    let fontChanged = false;
+    if (c.fontFamily !== fontFamily) {
+      c.fontFamily = fontFamily;
+      overlayEl.style.setProperty('--ytfc-font-family', fontFamily);
+      fontChanged = true;
+    }
+
+    const fontSizePx = getComputedFontSizePx();
+    const fontSizeCss = `${fontSizePx}px`;
+    if (c.fontSize !== fontSizeCss) {
+      c.fontSize = fontSizeCss;
+      overlayEl.style.setProperty('--ytfc-font-size', fontSizeCss);
+      fontChanged = true;
+    }
+
+    if (fontChanged) {
+      metricsCache.syncWidthCacheFont(fontSizePx, fontFamily);
+    }
+
+    if (c.textColor !== settings.textColor) {
+      c.textColor = settings.textColor;
+      overlayEl.style.setProperty('--ytfc-text-color', settings.textColor);
+    }
+
+    if (c.opacity !== settings.opacity) {
+      c.opacity = settings.opacity;
+      overlayEl.style.setProperty('--ytfc-opacity', String(settings.opacity));
+    }
+
+    if (c.stdEmojiOpacity !== settings.standardEmojiOpacity) {
+      c.stdEmojiOpacity = settings.standardEmojiOpacity;
+      overlayEl.style.setProperty('--ytfc-standard-emoji-opacity', String(settings.standardEmojiOpacity));
+    }
+
+    if (c.customEmojiOpacity !== settings.customEmojiOpacity) {
+      c.customEmojiOpacity = settings.customEmojiOpacity;
+      overlayEl.style.setProperty('--ytfc-custom-emoji-opacity', String(settings.customEmojiOpacity));
+    }
+
+    if (c.shadowSize !== settings.shadowSize) {
+      c.shadowSize = settings.shadowSize;
+      overlayEl.style.setProperty('--ytfc-text-shadow', buildNiconicoTextShadow(settings.shadowSize));
+    }
+  }
+
+  function ensurePlayerDimensions() {
+    if (!playerEl) return null;
+    if (playerWidth <= 0 || playerHeight <= 0) {
+      playerWidth = Math.round(playerEl.clientWidth);
+      playerHeight = Math.round(playerEl.clientHeight);
+      if (playerWidth <= 0 || playerHeight <= 0) return null;
+      applyOverlayStyles();
+    }
+    return { width: playerWidth, height: playerHeight };
+  }
+
+  const danmaku = createDanmakuEngine({
+    getSettings: () => settings,
+    getPlayerEl: () => playerEl,
+    getVideoEl: () => videoEl,
+    getOverlayEl: () => overlayEl,
+    ensurePlayerDimensions,
+    getComputedFontSizePx,
+    metricsCache,
+  });
+
+  let playerUI = null;
+
+  const settingsPanel = createSettingsPanelController({
+    isEmbed,
+    getSettings: () => settings,
+    getComputedFontSizePx,
+    updateSettings,
+    onTriggerDemo: () => danmaku.triggerFullDemoComments(),
+    onRequestCloseClassic: () => playerUI?.closeCustomSettingsPanel(false),
+  });
+
+  playerUI = createPlayerUIController({
+    isEmbed,
+    getSettings: () => settings,
+    getPlayerEl: () => playerEl,
+    getPlayerHeight: () => playerHeight,
+    updateSettings,
+    settingsPanel,
+  });
+
+  // -------------------------------------------------------------------------
+  // Settings Update Helper
+  // -------------------------------------------------------------------------
+
+  function updateSettings(patch, options = {}) {
+    const next = sanitizeSettings(Object.assign({}, settings, patch));
+    settings = next;
+    if (isEmbed) {
+      const hasSharedChanges = Object.keys(patch || {}).some((k) => k !== 'enabled');
+      if (hasSharedChanges) {
+        // Persist shared visual/filter settings without overwriting global default `enabled`
+        // or toggling other Multiview windows.
+        saveSettings(Object.assign({}, settings, { enabled: persistedEnabled }));
+      }
+    } else {
+      persistedEnabled = settings.enabled;
+      saveSettings(settings);
+    }
+    applyOverlayStyles();
+    playerUI.updateControlIndicators();
+    if (!settings.enabled) {
+      danmaku.clearAllComments();
+    } else {
+      if (!settings.showSuperChat) {
+        danmaku.clearCommentsByKind(['superchat', 'supersticker']);
+      }
+      if (!settings.showMembership) {
+        danmaku.clearCommentsByKind(['membership']);
+      }
+    }
+    syncChatFrameState();
+    if (options.preview && settings.enabled) {
+      danmaku.triggerPreviewComment(true);
+    }
+    if (options.refreshPanel) {
+      settingsPanel.syncSettingsPanelUI();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Video & Player Binding (Normal / Theater / Fullscreen / SPA)
+  // -------------------------------------------------------------------------
+
+  function isWatchLikePage() {
+    const p = window.location.pathname;
+    if (isEmbed) {
+      return p.startsWith('/embed/');
+    }
+    return (
+      p === '/watch' ||
+      p.startsWith('/watch/') ||
+      p === '/live' ||
+      p.startsWith('/live/') ||
+      p.endsWith('/live')
+    );
+  }
+
+  function isChatIngestionActive() {
+    if (!settings.enabled) return false;
+    if (document.hidden) return false;
+    if (videoEl && videoEl.paused) return false;
+    return true;
+  }
+
+  const embedChatClient = isEmbed
+    ? createEmbedChatClient({
+        getVideoEl: () => videoEl,
+        getPlayerEl: () => playerEl,
+        isIngestionActive: isChatIngestionActive,
+        onMessages: (batch) => {
+          ensurePlayerAttached();
+          danmaku.enqueueComments(batch, false);
+        },
+      })
+    : null;
+
+  function resolveChatFrameWindow() {
+    let domWin = null;
+    try {
+      domWin = document.querySelector('iframe#chatframe')?.contentWindow || null;
+    } catch {
+      domWin = null;
+    }
+    if (domWin) {
+      if (chatFrameWindow !== domWin) {
+        chatFrameWindow = domWin;
+        lastSentChatActive = null;
+      }
+      return domWin;
+    }
+    try {
+      if (chatFrameWindow && !chatFrameWindow.closed) {
+        return chatFrameWindow;
+      }
+    } catch {
+      // Ignore cross-frame error on detached window
+    }
+    chatFrameWindow = null;
+    lastSentChatActive = null;
+    return null;
+  }
+
+  function postToChatFrame(message) {
+    const targetWin = resolveChatFrameWindow();
+    if (!targetWin) return false;
+    try {
+      targetWin.postMessage(Object.assign({ [MSG_FLAG]: true }, message), window.location.origin);
+      return true;
+    } catch {
+      // Ignore if iframe is navigating or detached
+      return false;
+    }
+  }
+
+  function syncChatFrameState(force = false) {
+    if (embedChatClient) {
+      embedChatClient.sync();
+      return;
+    }
+    const active = isChatIngestionActive();
+    const targetWin = resolveChatFrameWindow();
+    if (!targetWin) return;
+    if (!force && active === lastSentChatActive) return;
+
+    if (postToChatFrame({ type: 'CHAT_CONTROL', active })) {
+      lastSentChatActive = active;
+    }
+  }
+
+  function notifyChatFrameSeek(phase) {
+    if (embedChatClient) {
+      embedChatClient.handleSeek(phase);
+      return;
+    }
+    postToChatFrame({ type: 'CHAT_SEEK', phase });
+  }
+
+  function onEmbedVideoMetaChange() {
+    if (!embedChatClient) return;
+    if (embedChatClient.handleVideoChange()) {
+      danmaku.clearAllComments();
+      danmaku.suppressFor(600);
+    }
+    if (videoChangeRecheckTimer) {
+      clearTimeout(videoChangeRecheckTimer);
+    }
+    videoChangeRecheckTimer = setTimeout(() => {
+      videoChangeRecheckTimer = null;
+      if (embedChatClient.handleVideoChange()) {
+        danmaku.clearAllComments();
+        danmaku.suppressFor(600);
+      }
+    }, 450);
+  }
+
+  function observeEmbedTitleLinks(player) {
+    if (!embedChatClient) return;
+    if (titleLinkObserver) {
+      titleLinkObserver.disconnect();
+      titleLinkObserver = null;
+    }
+    const targets = new Set();
+    if (player) {
+      for (const elLink of player.querySelectorAll('a.ytp-title-link, a.ytp-youtube-button')) {
+        targets.add(elLink);
+      }
+    }
+    for (const elLink of document.querySelectorAll(
+      '#player-controls a[href*="watch?v="], #player-controls a[href*="youtu.be/"]'
+    )) {
+      targets.add(elLink);
+    }
+    if (targets.size === 0) return;
+    titleLinkObserver = new MutationObserver(() => {
+      if (embedChatClient.handleVideoChange()) {
+        danmaku.clearAllComments();
+        danmaku.suppressFor(600);
+      }
+    });
+    for (const t of targets) {
+      titleLinkObserver.observe(t, { attributes: true, attributeFilter: ['href'] });
+    }
+  }
+
+  function onVideoPause() {
+    danmaku.syncPlaybackState();
+    syncChatFrameState();
+  }
+
+  function onVideoPlay() {
+    danmaku.syncPlaybackState();
+    syncChatFrameState();
+    if (isEmbed && !playerUI.isControlBarButtonConnected()) {
+      try {
+        playerUI.ensureControlBarButton();
+        playerUI.ensureEmbedBottomSheetIntegration();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  function onVideoRateChange() {
+    danmaku.syncPlaybackState();
+  }
+
+  function onVideoSeeking() {
+    danmaku.clearAllComments();
+    // Suppress replay chat dump for a short window after seek
+    danmaku.suppressFor(450);
+    notifyChatFrameSeek('seeking');
+  }
+
+  function onVideoSeeked() {
+    danmaku.syncPlaybackState();
+    syncChatFrameState();
+    notifyChatFrameSeek('seeked');
+  }
+
+  function bindVideoEvents(video) {
+    if (videoEl === video) return;
+    if (videoEl) {
+      videoEl.removeEventListener('pause', onVideoPause);
+      videoEl.removeEventListener('play', onVideoPlay);
+      videoEl.removeEventListener('playing', onVideoPlay);
+      videoEl.removeEventListener('ratechange', onVideoRateChange);
+      videoEl.removeEventListener('seeking', onVideoSeeking);
+      videoEl.removeEventListener('seeked', onVideoSeeked);
+      if (isEmbed) {
+        videoEl.removeEventListener('emptied', onEmbedVideoMetaChange);
+        videoEl.removeEventListener('loadedmetadata', onEmbedVideoMetaChange);
+        videoEl.removeEventListener('durationchange', onEmbedVideoMetaChange);
+      }
+    }
+    videoEl = video;
+    if (!videoEl) return;
+
+    videoEl.addEventListener('pause', onVideoPause);
+    videoEl.addEventListener('play', onVideoPlay);
+    videoEl.addEventListener('playing', onVideoPlay);
+    videoEl.addEventListener('ratechange', onVideoRateChange);
+    videoEl.addEventListener('seeking', onVideoSeeking);
+    videoEl.addEventListener('seeked', onVideoSeeked);
+    if (isEmbed) {
+      videoEl.addEventListener('emptied', onEmbedVideoMetaChange);
+      videoEl.addEventListener('loadedmetadata', onEmbedVideoMetaChange);
+      videoEl.addEventListener('durationchange', onEmbedVideoMetaChange);
+    }
+    danmaku.syncPlaybackState();
+    syncChatFrameState();
+  }
+
+  function stopBootstrapObserver() {
+    if (bootstrapObserver) {
+      bootstrapObserver.disconnect();
+      bootstrapObserver = null;
+    }
+    if (bootstrapTimeoutId) {
+      clearTimeout(bootstrapTimeoutId);
+      bootstrapTimeoutId = null;
+    }
+  }
+
+  function detachFromPlayer() {
+    stopBootstrapObserver();
+    danmaku.clearAllComments();
+    if (videoChangeRecheckTimer) {
+      clearTimeout(videoChangeRecheckTimer);
+      videoChangeRecheckTimer = null;
+    }
+    if (titleLinkObserver) {
+      titleLinkObserver.disconnect();
+      titleLinkObserver = null;
+    }
+    if (embedChatClient) {
+      embedChatClient.destroy();
+    }
+    if (resizeObserver) {
+      resizeObserver.disconnect();
+      resizeObserver = null;
+    }
+    playerUI.detach();
+    bindVideoEvents(null);
+    playerEl = null;
+    overlayEl = null;
+    overlayStyleCache = null;
+    playerWidth = 0;
+    playerHeight = 0;
+    chatFrameWindow = null;
+    lastSentChatActive = null;
+  }
+
+  function ensureOverlayElement(player) {
+    if (overlayEl && overlayEl.isConnected && overlayEl.parentElement === player) {
+      return overlayEl;
+    }
+    let existingOverlay = player.querySelector('#ytfc-overlay');
+    if (existingOverlay && existingOverlay.tagName !== 'DIV') {
+      existingOverlay.remove();
+      existingOverlay = null;
+    }
+    if (!existingOverlay) {
+      existingOverlay = el('div', { id: 'ytfc-overlay', 'aria-hidden': 'true' });
+      player.appendChild(existingOverlay);
+    }
+    overlayEl = existingOverlay;
+    overlayStyleCache = null;
+    return overlayEl;
+  }
+
+  function attachToPlayer() {
+    const player = document.getElementById('movie_player');
+    if (!player) return false;
+
+    injectStyles();
+
+    if (playerEl !== player) {
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+      }
+      playerUI.handlePlayerChanged();
+      overlayStyleCache = null;
+      playerEl = player;
+
+      ensureOverlayElement(player);
+
+      playerWidth = Math.round(playerEl.clientWidth);
+      playerHeight = Math.round(playerEl.clientHeight);
+      applyOverlayStyles(true);
+
+      resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        const nextW = Math.round(entry.contentRect.width);
+        const nextH = Math.round(entry.contentRect.height);
+        if (nextW === playerWidth && nextH === playerHeight) return;
+        playerWidth = nextW;
+        playerHeight = nextH;
+        applyOverlayStyles();
+        playerUI.handleResize();
+      });
+      resizeObserver.observe(playerEl);
+    } else if (!overlayEl || !overlayEl.isConnected) {
+      ensureOverlayElement(player);
+      applyOverlayStyles(true);
+    }
+
+    const video = playerEl.querySelector('video.html5-main-video') || playerEl.querySelector('video');
+    if (video) bindVideoEvents(video);
+    if (isEmbed) {
+      observeEmbedTitleLinks(playerEl);
+      syncChatFrameState();
+    }
+
+    let controlBarReady = false;
+    try {
+      controlBarReady = playerUI.ensureControlBarButton();
+    } catch {
+      // Isolate control bar injection from gear menu integration
+    }
+    try {
+      playerUI.ensureGearMenuIntegration();
+    } catch {
+      // Retry lazily when user opens gear menu
+    }
+    if (isEmbed) {
+      try {
+        playerUI.ensureEmbedBottomSheetIntegration();
+      } catch {
+        // Retry lazily when user opens gear menu
+      }
+    }
+    applyOverlayStyles();
+    return Boolean(playerEl && videoEl && controlBarReady);
+  }
+
+  function startPlayerBootstrap() {
+    stopBootstrapObserver();
+    if (!isWatchLikePage()) {
+      detachFromPlayer();
+      return;
+    }
+
+    if (attachToPlayer()) {
+      return;
+    }
+
+    // Bounded temporary observer only until #movie_player, <video>, and control bar mount
+    let checkScheduled = false;
+    bootstrapObserver = new MutationObserver(() => {
+      if (checkScheduled) return;
+      checkScheduled = true;
+      requestAnimationFrame(() => {
+        checkScheduled = false;
+        if (!isWatchLikePage()) {
+          detachFromPlayer();
+          return;
+        }
+        if (attachToPlayer()) {
+          stopBootstrapObserver();
+        }
+      });
+    });
+
+    const root = document.getElementById('page-manager') || document.body || document.documentElement;
+    bootstrapObserver.observe(root, { childList: true, subtree: true });
+    bootstrapTimeoutId = setTimeout(stopBootstrapObserver, 12000);
+  }
+
+  // -------------------------------------------------------------------------
+  // Cross-Frame Message Receiver & Storage Sync
+  // -------------------------------------------------------------------------
+
+  function ensurePlayerAttached() {
+    if (
+      !playerEl ||
+      !playerEl.isConnected ||
+      !overlayEl ||
+      !overlayEl.isConnected ||
+      !videoEl ||
+      !videoEl.isConnected
+    ) {
+      attachToPlayer();
+    }
+  }
+
+  if (!isEmbed) {
+    window.addEventListener('message', (event) => {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data;
+      if (!data || data[MSG_FLAG] !== true) return;
+
+      if (event.source && event.source !== window) {
+        if (chatFrameWindow !== event.source) {
+          chatFrameWindow = event.source;
+          lastSentChatActive = null;
+        }
+      }
+
+      if (data.type === 'CHAT_FRAME_READY') {
+        ensurePlayerAttached();
+        syncChatFrameState(true);
+        return;
+      }
+
+      if (data.type === 'CHAT_BATCH' && Array.isArray(data.payload)) {
+        ensurePlayerAttached();
+        danmaku.enqueueComments(data.payload, false);
+        return;
+      }
+
+      if (data.type === 'CHAT_MESSAGE' && data.payload) {
+        ensurePlayerAttached();
+        danmaku.enqueueComments([data.payload], false);
+      }
+    });
+  } else {
+    window.addEventListener('pagehide', () => {
+      detachFromPlayer();
+    });
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    syncChatFrameState();
+  });
+
+  if (typeof GM_addValueChangeListener === 'function') {
+    GM_addValueChangeListener(STORAGE_KEY, (_name, _oldVal, newVal, remote) => {
+      if (!remote) return;
+      const incoming = sanitizeSettings(newVal);
+      persistedEnabled = incoming.enabled;
+      if (isEmbed) {
+        // Preserve this Multiview/embed window's independent ON/OFF toggle
+        settings = Object.assign(incoming, { enabled: settings.enabled });
+      } else {
+        settings = incoming;
+      }
+      applyOverlayStyles();
+      playerUI.updateControlIndicators();
+      if (!settings.enabled) {
+        danmaku.clearAllComments();
+      } else {
+        if (!settings.showSuperChat) {
+          danmaku.clearCommentsByKind(['superchat', 'supersticker']);
+        }
+        if (!settings.showMembership) {
+          danmaku.clearCommentsByKind(['membership']);
+        }
+      }
+      syncChatFrameState();
+      settingsPanel.syncSettingsPanelUI();
+    });
+  }
+
+  // Clear stale comments & re-scope observers on YouTube SPA navigation
+  window.addEventListener('yt-navigate-finish', () => {
+    danmaku.clearAllComments();
+    chatFrameWindow = null;
+    lastSentChatActive = null;
+    danmaku.suppressFor(800);
+    if (isWatchLikePage()) {
+      startPlayerBootstrap();
+      setTimeout(() => {
+        if (isWatchLikePage()) {
+          attachToPlayer();
+          syncChatFrameState(true);
+        }
+      }, 250);
+    } else {
+      detachFromPlayer();
+    }
+  });
+
+  // Lazily ensure gear menu item is injected & visible whenever user clicks the gear button
+  document.addEventListener(
+    'click',
+    (e) => {
+      const target = e.target;
+      if (!target || typeof target.closest !== 'function') return;
+      const clickedClassicGear = Boolean(target.closest('.ytp-settings-button'));
+      const clickedEmbedGear = Boolean(isEmbed && target.closest('.player-settings-icon'));
+      if (clickedClassicGear || clickedEmbedGear) {
+        if (!playerEl || !playerEl.isConnected) {
+          attachToPlayer();
+        }
+        const retry = () => {
+          try {
+            if (clickedClassicGear) {
+              playerUI.ensureGearMenuIntegration();
+            }
+            if (clickedEmbedGear) {
+              playerUI.ensureEmbedBottomSheetIntegration();
+            }
+          } catch {
+            // ignore
+          }
+        };
+        retry();
+        setTimeout(retry, 50);
+        setTimeout(retry, 180);
+        setTimeout(retry, 350);
+      }
+    },
+    true
+  );
+
+  if (isEmbed) {
+    document.addEventListener('keydown', (e) => {
+      playerUI.handleEscapeKey(e);
+    });
+  }
+
+  // Activate only on watch/live pages (0 observers on Home / Search / Shorts / Feeds)
+  if (isWatchLikePage()) {
+    startPlayerBootstrap();
+  }
+}
