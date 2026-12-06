@@ -280,7 +280,22 @@ export function createPlayerUIController({
     if (window.getComputedStyle(mainPanel).display === 'none') return;
 
     const popupContent = menu.querySelector('.ytp-popup-content');
-    const neededH = panelMenu.scrollHeight + 16;
+    // Sum actual visible menuitem heights instead of `panelMenu.scrollHeight + 16`:
+    // when `panelMenu` stretches to fill `mainPanel`, `scrollHeight + 16` grows by +16px on every rAF!
+    let itemsTotalH = 0;
+    const children = panelMenu.children;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (child.hidden || child.style.display === 'none') continue;
+      itemsTotalH += child.offsetHeight;
+    }
+    if (itemsTotalH <= 0) return;
+
+    const panelMenuStyle = window.getComputedStyle(panelMenu);
+    const padV =
+      (parseFloat(panelMenuStyle.paddingTop) || 0) +
+      (parseFloat(panelMenuStyle.paddingBottom) || 0);
+    const neededH = Math.ceil(itemsTotalH + padV);
     const currentH = mainPanel.clientHeight || parseFloat(menu.style.height) || 0;
     const playerHeight = getPlayerHeight();
     const availAllowedH = Math.max(120, (playerHeight || 500) - (isEmbed ? 56 : 88));
@@ -288,11 +303,9 @@ export function createPlayerUIController({
 
     if (neededH > currentH + 2 && currentH < maxAllowedH) {
       const nextH = Math.min(neededH, maxAllowedH);
+      if (Math.abs(nextH - currentH) <= 2) return;
       menu.style.height = `${nextH}px`;
       mainPanel.style.height = `${nextH}px`;
-      if (panelMenu.style.height) {
-        panelMenu.style.height = `${nextH}px`;
-      }
       if (popupContent && popupContent.style.height) {
         popupContent.style.height = `${nextH}px`;
       }
@@ -384,7 +397,7 @@ export function createPlayerUIController({
         },
         [
           el('div', { className: 'ytp-menuitem-icon' }, [createFlowIconSvg(24)]),
-          el('div', { className: 'ytp-menuitem-label', textContent: 'コメント流し' }),
+          el('div', { className: 'ytp-menuitem-label', textContent: 'コメント流し・軽量化' }),
           valueEl,
         ],
       );
@@ -463,7 +476,7 @@ export function createPlayerUIController({
           id: 'ytfc-embed-modal',
           role: 'dialog',
           'aria-modal': 'true',
-          'aria-label': 'コメント流し設定',
+          'aria-label': 'コメント流し・軽量化設定',
           onPointerdown: (e) => e.stopPropagation(),
           onMousedown: (e) => e.stopPropagation(),
           onClick: (e) => {
@@ -540,7 +553,10 @@ export function createPlayerUIController({
       },
       [
         el('span', { className: 'ytfc-embed-menu-item-icon' }, [createFlowIconSvg(24)]),
-        el('span', { className: 'ytfc-embed-menu-item-label', textContent: 'コメント流し' }),
+        el('span', {
+          className: 'ytfc-embed-menu-item-label',
+          textContent: 'コメント流し・軽量化',
+        }),
         valueEl,
       ],
     );

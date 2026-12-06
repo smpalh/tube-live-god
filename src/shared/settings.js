@@ -39,6 +39,63 @@ export function sanitizeSettings(raw) {
   );
   s.duration = clamp(Number(s.duration) || DEFAULT_SETTINGS.duration, 3.0, 12.0);
   s.displayArea = clamp(Number(s.displayArea) || DEFAULT_SETTINGS.displayArea, 25, 100);
+  s.optVirtualChat = Boolean(s.optVirtualChat);
+  s.optCpuTamer = Boolean(s.optCpuTamer);
+  s.optResourceLocks = Boolean(s.optResourceLocks);
+  s.optRenderLite = Boolean(s.optRenderLite);
+  s.optDisableTicker = Boolean(s.optDisableTicker);
+  s.optHideChatAvatars = Boolean(s.optHideChatAvatars);
+  if (!FONT_PRESETS.some((p) => p.id === s.chatFontPreset)) {
+    s.chatFontPreset = DEFAULT_SETTINGS.chatFontPreset;
+  }
+  s.chatCustomFont = typeof s.chatCustomFont === 'string' ? s.chatCustomFont.slice(0, 120) : '';
+  s.chatAvatarSize = clamp(Number(s.chatAvatarSize) || DEFAULT_SETTINGS.chatAvatarSize, 14, 40);
+  s.chatTwoLine = Boolean(s.chatTwoLine);
+  s.chatShowTime = Boolean(s.chatShowTime);
+  s.chatShowAuthor = Boolean(s.chatShowAuthor);
+  s.chatTimeFontSize = clamp(
+    Number(s.chatTimeFontSize) || DEFAULT_SETTINGS.chatTimeFontSize,
+    9,
+    20,
+  );
+  s.chatAuthorFontSize = clamp(
+    Number(s.chatAuthorFontSize) || DEFAULT_SETTINGS.chatAuthorFontSize,
+    10,
+    24,
+  );
+  s.chatMessageFontSize = clamp(
+    Number(s.chatMessageFontSize) || DEFAULT_SETTINGS.chatMessageFontSize,
+    10,
+    28,
+  );
+  s.chatRowPaddingY = clamp(
+    Number.isFinite(Number(s.chatRowPaddingY))
+      ? Number(s.chatRowPaddingY)
+      : DEFAULT_SETTINGS.chatRowPaddingY,
+    0,
+    10,
+  );
+  s.chatRowPaddingX = clamp(
+    Number.isFinite(Number(s.chatRowPaddingX))
+      ? Number(s.chatRowPaddingX)
+      : DEFAULT_SETTINGS.chatRowPaddingX,
+    4,
+    20,
+  );
+  s.chatAvatarGap = clamp(
+    Number.isFinite(Number(s.chatAvatarGap))
+      ? Number(s.chatAvatarGap)
+      : DEFAULT_SETTINGS.chatAvatarGap,
+    2,
+    14,
+  );
+  s.chatLineHeight = clamp(
+    Number.isFinite(Number(s.chatLineHeight))
+      ? Number(s.chatLineHeight)
+      : DEFAULT_SETTINGS.chatLineHeight,
+    1.05,
+    1.6,
+  );
   return s;
 }
 

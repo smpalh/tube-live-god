@@ -38,6 +38,7 @@ export default defineConfig({
       es2024: true,
     },
     globals: {
+      unsafeWindow: 'readonly',
       GM_getValue: 'readonly',
       GM_setValue: 'readonly',
       GM_addValueChangeListener: 'readonly',

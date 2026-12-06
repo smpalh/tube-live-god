@@ -1,18 +1,19 @@
 // ==UserScript==
-// @name         YouTube Flow Chat (Niconico Style)
-// @name:ja      YouTube フローチャット（ニコニコ風コメント流し）
+// @name         YouTube Live God (Lightweight Engine + Flow Chat)
+// @name:ja      YouTube Live 軽量化＋フローチャット統合版
 // @namespace    https://github.com/youtube-flow-chat
 // @version      {{VERSION}}
-// @description  Flow YouTube Live / Archive chat messages across the video player like Niconico Douga. Compatible with YouTube Boost Chat, standard YouTube chat, and Holodex embeds (even without the chat window open), with native YouTube player gear menu settings.
-// @description:ja YouTubeライブおよびアーカイブのチャットをニコニコ動画風にプレイヤー上へ流します。YouTube Boost Chat・標準チャット・Holodex埋め込み（チャット非表示時含む）に対応、プレイヤー歯車メニュー内に設定項目を追加します。
+// @description  Unified YouTube Live performance optimizer (virtual-scroll lightweight chat, rAF timer tamer, resource lock unholder, render/memory optimization) and Niconico-style flowing chat with Holodex embed support.
+// @description:ja YouTube Live の軽量化（バーチャルスクロール独自チャット・rAF タイマー統合・リソースロック解除・描画/メモリ最適化）とニコニコ風コメント流しを1本に統合します。Holodex 埋め込み対応。
 // @author       youtube-flow-chat
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/live_chat*
 // @match        https://www.youtube-nocookie.com/embed/*
 // @connect      www.youtube.com
+// @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_xmlhttpRequest
-// @run-at       document-idle
+// @run-at       document-start
 // ==/UserScript==

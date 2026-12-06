@@ -11,6 +11,7 @@ export const MAX_WAAPI_DELAY_MS = 600;
 export const MAX_WIDTH_CACHE = 4000;
 export const MAX_EMOJI_CACHE = 100;
 export const MAX_TEXT_NODE_POOL = 120;
+export const VIRTUAL_CHAT_MAX_HISTORY = 400;
 export const DEFAULT_ACCENT_SUPERCHAT = '#1e88e5';
 export const DEFAULT_ACCENT_MEMBERSHIP = '#0f9d58';
 
@@ -90,4 +91,25 @@ export const DEFAULT_SETTINGS = Object.freeze({
   customEmojiOpacity: 0.9, // 0.0..1.0 (YouTube custom emojis)
   duration: 6.0, // 3.0..12.0 seconds
   displayArea: 100, // 35..100 %
+  // Lightweighting Optimizer Settings
+  optVirtualChat: true, // Replace Polymer /live_chat list with virtual-scroll DOM + direct Flow Chat bridge
+  optCpuTamer: true, // Coalesce timers via requestAnimationFrame & throttle background tabs
+  optResourceLocks: true, // Release Web Locks & auto-close idle IndexedDB handles in background tabs
+  optRenderLite: true, // Disable Ambient Mode canvas, rolling counters, offscreen layout/paint & bg animations
+  optDisableTicker: true, // Strip & hide heavy Polymer Super Chat ticker (eliminates continuous repaint CPU spikes)
+  optHideChatAvatars: false, // Optionally hide author avatars in virtual chat for extra lightweighting
+  // Virtual Chat Appearance Settings
+  chatFontPreset: 'gothic', // Reuses FONT_PRESETS ids
+  chatCustomFont: '', // Optional arbitrary font name for chat panel
+  chatAvatarSize: 24, // 14..40 px
+  chatTwoLine: false, // false: inline 1-line, true: 2-line (line 1: time+author, line 2: message)
+  chatShowTime: false, // default hidden
+  chatShowAuthor: true, // show/hide author name & badges
+  chatTimeFontSize: 11, // 9..20 px
+  chatAuthorFontSize: 13, // 10..24 px
+  chatMessageFontSize: 13, // 10..28 px
+  chatRowPaddingY: 3, // 0..10 px (vertical padding per chat row)
+  chatRowPaddingX: 10, // 4..20 px (horizontal padding per chat row)
+  chatAvatarGap: 6, // 2..14 px (gap between avatar and text)
+  chatLineHeight: 1.25, // 1.05..1.6 (text line-height)
 });

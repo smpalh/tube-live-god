@@ -1,20 +1,21 @@
 // ==UserScript==
-// @name         YouTube Flow Chat (Niconico Style)
-// @name:ja      YouTube フローチャット（ニコニコ風コメント流し）
+// @name         YouTube Live God (Lightweight Engine + Flow Chat)
+// @name:ja      YouTube Live 軽量化＋フローチャット統合版
 // @namespace    https://github.com/youtube-flow-chat
-// @version      2.2.3
-// @description  Flow YouTube Live / Archive chat messages across the video player like Niconico Douga. Compatible with YouTube Boost Chat, standard YouTube chat, and Holodex embeds (even without the chat window open), with native YouTube player gear menu settings.
-// @description:ja YouTubeライブおよびアーカイブのチャットをニコニコ動画風にプレイヤー上へ流します。YouTube Boost Chat・標準チャット・Holodex埋め込み（チャット非表示時含む）に対応、プレイヤー歯車メニュー内に設定項目を追加します。
+// @version      3.0.0
+// @description  Unified YouTube Live performance optimizer (virtual-scroll lightweight chat, rAF timer tamer, resource lock unholder, render/memory optimization) and Niconico-style flowing chat with Holodex embed support.
+// @description:ja YouTube Live の軽量化（バーチャルスクロール独自チャット・rAF タイマー統合・リソースロック解除・描画/メモリ最適化）とニコニコ風コメント流しを1本に統合します。Holodex 埋め込み対応。
 // @author       youtube-flow-chat
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/live_chat*
 // @match        https://www.youtube-nocookie.com/embed/*
 // @connect      www.youtube.com
+// @grant        unsafeWindow
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_xmlhttpRequest
-// @run-at       document-idle
+// @run-at       document-start
 // ==/UserScript==
 (function() {
 	// src/shared/constants.js
@@ -130,7 +131,26 @@
 		standardEmojiOpacity: .9,
 		customEmojiOpacity: .9,
 		duration: 6,
-		displayArea: 100
+		displayArea: 100,
+		optVirtualChat: true,
+		optCpuTamer: true,
+		optResourceLocks: true,
+		optRenderLite: true,
+		optDisableTicker: true,
+		optHideChatAvatars: false,
+		chatFontPreset: "gothic",
+		chatCustomFont: "",
+		chatAvatarSize: 24,
+		chatTwoLine: false,
+		chatShowTime: false,
+		chatShowAuthor: true,
+		chatTimeFontSize: 11,
+		chatAuthorFontSize: 13,
+		chatMessageFontSize: 13,
+		chatRowPaddingY: 3,
+		chatRowPaddingX: 10,
+		chatAvatarGap: 6,
+		chatLineHeight: 1.25
 	});
 	// src/shared/utils.js
 	function clamp(val, min, max) {
@@ -257,6 +277,25 @@
 		s.customEmojiOpacity = clamp(Number.isFinite(Number(s.customEmojiOpacity)) ? Number(s.customEmojiOpacity) : DEFAULT_SETTINGS.customEmojiOpacity, 0, 1);
 		s.duration = clamp(Number(s.duration) || DEFAULT_SETTINGS.duration, 3, 12);
 		s.displayArea = clamp(Number(s.displayArea) || DEFAULT_SETTINGS.displayArea, 25, 100);
+		s.optVirtualChat = Boolean(s.optVirtualChat);
+		s.optCpuTamer = Boolean(s.optCpuTamer);
+		s.optResourceLocks = Boolean(s.optResourceLocks);
+		s.optRenderLite = Boolean(s.optRenderLite);
+		s.optDisableTicker = Boolean(s.optDisableTicker);
+		s.optHideChatAvatars = Boolean(s.optHideChatAvatars);
+		if (!FONT_PRESETS.some((p) => p.id === s.chatFontPreset)) s.chatFontPreset = DEFAULT_SETTINGS.chatFontPreset;
+		s.chatCustomFont = typeof s.chatCustomFont === "string" ? s.chatCustomFont.slice(0, 120) : "";
+		s.chatAvatarSize = clamp(Number(s.chatAvatarSize) || DEFAULT_SETTINGS.chatAvatarSize, 14, 40);
+		s.chatTwoLine = Boolean(s.chatTwoLine);
+		s.chatShowTime = Boolean(s.chatShowTime);
+		s.chatShowAuthor = Boolean(s.chatShowAuthor);
+		s.chatTimeFontSize = clamp(Number(s.chatTimeFontSize) || DEFAULT_SETTINGS.chatTimeFontSize, 9, 20);
+		s.chatAuthorFontSize = clamp(Number(s.chatAuthorFontSize) || DEFAULT_SETTINGS.chatAuthorFontSize, 10, 24);
+		s.chatMessageFontSize = clamp(Number(s.chatMessageFontSize) || DEFAULT_SETTINGS.chatMessageFontSize, 10, 28);
+		s.chatRowPaddingY = clamp(Number.isFinite(Number(s.chatRowPaddingY)) ? Number(s.chatRowPaddingY) : DEFAULT_SETTINGS.chatRowPaddingY, 0, 10);
+		s.chatRowPaddingX = clamp(Number.isFinite(Number(s.chatRowPaddingX)) ? Number(s.chatRowPaddingX) : DEFAULT_SETTINGS.chatRowPaddingX, 4, 20);
+		s.chatAvatarGap = clamp(Number.isFinite(Number(s.chatAvatarGap)) ? Number(s.chatAvatarGap) : DEFAULT_SETTINGS.chatAvatarGap, 2, 14);
+		s.chatLineHeight = clamp(Number.isFinite(Number(s.chatLineHeight)) ? Number(s.chatLineHeight) : DEFAULT_SETTINGS.chatLineHeight, 1.05, 1.6);
 		return s;
 	}
 	function loadSettings() {
@@ -503,18 +542,1077 @@
 		}
 		return null;
 	}
+	// src/optimizer/page-env.js
+	/**
+	* Returns the page's main-world window (`unsafeWindow` in Tampermonkey/Violentmonkey,
+	* falling back to `window` in page-context or test environments).
+	*/
+	function getPageWindow() {
+		if (typeof unsafeWindow !== "undefined" && unsafeWindow) return unsafeWindow;
+		return typeof window !== "undefined" ? window : globalThis;
+	}
+	var pageWin = getPageWindow();
+	var nativeSetTimeout = pageWin.setTimeout.bind(pageWin);
+	var nativeClearTimeout = pageWin.clearTimeout.bind(pageWin);
+	var nativeSetInterval = pageWin.setInterval.bind(pageWin);
+	var nativeClearInterval = pageWin.clearInterval.bind(pageWin);
+	var nativeRAF = typeof pageWin.requestAnimationFrame === "function" ? pageWin.requestAnimationFrame.bind(pageWin) : (cb) => nativeSetTimeout(() => cb(Date.now()), 16);
+	var nativeCancelRAF = typeof pageWin.cancelAnimationFrame === "function" ? pageWin.cancelAnimationFrame.bind(pageWin) : (id) => nativeClearTimeout(id);
+	typeof pageWin.fetch === "function" && pageWin.fetch.bind(pageWin);
+	// src/styles/virtual-chat.css?raw
+	var virtual_chat_default = "/* ---------------------------------------------------------------------------\n * Virtual-Scroll Lightweight Live Chat Styles (/live_chat & /live_chat_replay)\n * --------------------------------------------------------------------------- */\n\n/* Hide YouTube's heavy Polymer item list while keeping header, ticker, polls & input intact */\nhtml.ytvc-active yt-live-chat-item-list-renderer {\n  display: none !important;\n}\n@supports (content-visibility: hidden) {\n  html.ytvc-active yt-live-chat-item-list-renderer {\n    content-visibility: hidden !important;\n  }\n}\n\nhtml.ytvc-active #item-list {\n  position: relative !important;\n  display: flex !important;\n  flex-direction: column !important;\n  flex: 1 1 auto !important;\n  min-height: 0 !important;\n  overflow: hidden !important;\n}\n\n/* Virtual Chat Root & Scroll Viewport */\n#ytvc-root {\n  --ytvc-bg: var(--yt-live-chat-background-color, #ffffff);\n  --ytvc-fg: var(--yt-live-chat-primary-text-color, #0f0f0f);\n  --ytvc-muted: var(--yt-live-chat-secondary-text-color, #606060);\n  --ytvc-hover: rgba(0, 0, 0, 0.04);\n  --ytvc-owner-bg: #ffd600;\n  --ytvc-owner-fg: #111111;\n  --ytvc-mod-fg: #5e84f1;\n  --ytvc-member-fg: #107516;\n  --ytvc-deleted-fg: rgba(96, 96, 96, 0.7);\n  --ytvc-btn-bg: rgba(15, 15, 15, 0.88);\n  --ytvc-btn-fg: #ffffff;\n  --ytvc-font-family: 'Roboto', 'YouTube Noto', Arial, 'Yu Gothic UI', sans-serif;\n  --ytvc-avatar-size: 24px;\n  --ytvc-time-size: 11px;\n  --ytvc-author-size: 13px;\n  --ytvc-msg-size: 13px;\n  --ytvc-row-py: 3px;\n  --ytvc-row-px: 10px;\n  --ytvc-avatar-gap: 6px;\n  --ytvc-line-height: 1.25;\n\n  position: relative;\n  z-index: 2;\n  flex: 1 1 auto;\n  width: 100%;\n  height: 100%;\n  min-height: 0;\n  overflow: hidden;\n  background: var(--ytvc-bg);\n  color: var(--ytvc-fg);\n  font-family: var(--ytvc-font-family);\n  font-size: var(--ytvc-msg-size);\n  line-height: var(--ytvc-line-height);\n  contain: strict;\n  box-sizing: border-box;\n}\n\nhtml[dark] #ytvc-root {\n  --ytvc-bg: var(--yt-live-chat-background-color, #0f0f0f);\n  --ytvc-fg: var(--yt-live-chat-primary-text-color, #f1f1f1);\n  --ytvc-muted: var(--yt-live-chat-secondary-text-color, rgba(255, 255, 255, 0.7));\n  --ytvc-hover: rgba(255, 255, 255, 0.05);\n  --ytvc-mod-fg: #5e84f1;\n  --ytvc-member-fg: #2ba640;\n  --ytvc-deleted-fg: rgba(255, 255, 255, 0.45);\n  --ytvc-btn-bg: rgba(62, 166, 255, 0.92);\n  --ytvc-btn-fg: #0f0f0f;\n}\n\n.ytvc-viewport {\n  position: absolute;\n  inset: 0;\n  overflow-y: auto;\n  overflow-x: hidden;\n  overscroll-behavior: contain;\n  overflow-anchor: none;\n  scrollbar-width: thin;\n  scrollbar-color: rgba(144, 144, 144, 0.4) transparent;\n}\n.ytvc-viewport::-webkit-scrollbar {\n  width: 8px;\n}\n.ytvc-viewport::-webkit-scrollbar-thumb {\n  background: rgba(144, 144, 144, 0.35);\n  border-radius: 4px;\n}\n\n.ytvc-spacer {\n  position: relative;\n  width: 100%;\n  min-height: 100%;\n}\n\n/* Individual Virtualized Row (absolutely positioned via translate3d for zero reflow) */\n.ytvc-row {\n  position: absolute;\n  top: 0;\n  left: 0;\n  right: 0;\n  padding: var(--ytvc-row-py) var(--ytvc-row-px);\n  box-sizing: border-box;\n  contain: layout style;\n  word-wrap: break-word;\n  overflow-wrap: anywhere;\n}\n.ytvc-row:hover {\n  background: var(--ytvc-hover);\n}\n\n/* Normal text message layout */\n.ytvc-normal {\n  display: flex;\n  align-items: flex-start;\n  gap: var(--ytvc-avatar-gap);\n}\n#ytvc-root.ytvc-two-line .ytvc-normal {\n  align-items: center;\n}\n.ytvc-avatar {\n  width: var(--ytvc-avatar-size);\n  height: var(--ytvc-avatar-size);\n  border-radius: 50%;\n  flex: 0 0 var(--ytvc-avatar-size);\n  object-fit: cover;\n  margin-top: 1px;\n  background: rgba(128, 128, 128, 0.2);\n}\n#ytvc-root.ytvc-two-line .ytvc-avatar {\n  margin-top: 0;\n}\n#ytvc-root.ytvc-hide-avatars .ytvc-avatar {\n  display: none;\n}\n\n.ytvc-content {\n  flex: 1 1 auto;\n  min-width: 0;\n}\n\n.ytvc-meta {\n  display: inline;\n}\n#ytvc-root.ytvc-two-line .ytvc-meta {\n  display: block;\n  line-height: 1.15;\n  margin-bottom: 1px;\n}\n#ytvc-root.ytvc-two-line .ytvc-msg {\n  display: block;\n}\n\n.ytvc-time {\n  font-size: var(--ytvc-time-size);\n  color: var(--ytvc-muted);\n  margin-right: 4px;\n  font-variant-numeric: tabular-nums;\n}\n#ytvc-root.ytvc-hide-time .ytvc-time {\n  display: none;\n}\n\n.ytvc-author {\n  font-size: var(--ytvc-author-size);\n  font-weight: 500;\n  color: var(--ytvc-muted);\n  margin-right: 5px;\n}\n#ytvc-root.ytvc-hide-author .ytvc-author,\n#ytvc-root.ytvc-hide-author .ytvc-badge-icon,\n#ytvc-root.ytvc-hide-author .ytvc-badge-tag,\n#ytvc-root.ytvc-hide-author .ytvc-card-author {\n  display: none;\n}\n#ytvc-root.ytvc-hide-time.ytvc-hide-author .ytvc-meta {\n  display: none;\n}\n.ytvc-author-owner {\n  background: var(--ytvc-owner-bg);\n  color: var(--ytvc-owner-fg);\n  padding: 1px 5px;\n  border-radius: 3px;\n  font-weight: 700;\n}\n.ytvc-author-moderator {\n  color: var(--ytvc-mod-fg);\n  font-weight: 600;\n}\n.ytvc-author-member {\n  color: var(--ytvc-member-fg);\n  font-weight: 600;\n}\n\n.ytvc-badge-icon {\n  display: inline-block;\n  width: calc(var(--ytvc-author-size) * 1.08);\n  height: calc(var(--ytvc-author-size) * 1.08);\n  vertical-align: -2px;\n  margin-right: 4px;\n  object-fit: contain;\n}\n.ytvc-badge-tag {\n  display: inline-block;\n  font-size: calc(var(--ytvc-author-size) * 0.78);\n  font-weight: 700;\n  line-height: 1.2;\n  padding: 1px 4px;\n  border-radius: 3px;\n  margin-right: 4px;\n  vertical-align: 1px;\n  background: rgba(94, 132, 241, 0.18);\n  color: var(--ytvc-mod-fg);\n}\n\n.ytvc-msg {\n  font-size: var(--ytvc-msg-size);\n  color: var(--ytvc-fg);\n}\n.ytvc-deleted {\n  font-size: var(--ytvc-msg-size);\n  color: var(--ytvc-deleted-fg);\n  font-style: italic;\n}\n\n.ytvc-emoji {\n  width: calc(var(--ytvc-msg-size) * 1.48);\n  height: calc(var(--ytvc-msg-size) * 1.48);\n  vertical-align: -0.22em;\n  margin: 0 1px;\n  object-fit: contain;\n  display: inline-block;\n}\n\n/* Super Chat / Super Sticker / Membership Cards (compact & zero-shadow for minimal paint cost) */\n.ytvc-card {\n  border-radius: 4px;\n  overflow: hidden;\n  contain: layout style paint;\n}\n.ytvc-card .ytvc-avatar {\n  width: calc(var(--ytvc-avatar-size) * 0.85);\n  height: calc(var(--ytvc-avatar-size) * 0.85);\n  flex: 0 0 calc(var(--ytvc-avatar-size) * 0.85);\n  margin-top: 0;\n}\n.ytvc-card-header {\n  display: flex;\n  align-items: center;\n  gap: var(--ytvc-avatar-gap);\n  padding: 3px 8px;\n  font-weight: 600;\n  line-height: 1.2;\n}\n.ytvc-card-meta {\n  display: flex;\n  flex-direction: row;\n  align-items: baseline;\n  gap: 6px;\n  min-width: 0;\n  flex: 1 1 auto;\n}\n.ytvc-card-author {\n  font-size: var(--ytvc-author-size);\n  opacity: 0.92;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  min-width: 0;\n}\n.ytvc-card-amount {\n  font-size: var(--ytvc-msg-size);\n  font-weight: 700;\n  white-space: nowrap;\n  flex-shrink: 0;\n}\n.ytvc-card-body {\n  padding: 3px 8px 4px;\n  font-size: var(--ytvc-msg-size);\n  line-height: var(--ytvc-line-height);\n}\n.ytvc-sticker-img {\n  width: 30px;\n  height: 30px;\n  object-fit: contain;\n  flex-shrink: 0;\n}\n\n/* Floating Jump-to-Bottom Pill Button */\n.ytvc-scroll-btn {\n  position: absolute;\n  left: 50%;\n  bottom: 12px;\n  transform: translateX(-50%);\n  z-index: 10;\n  border: none;\n  border-radius: 999px;\n  padding: 6px 14px;\n  background: var(--ytvc-btn-bg);\n  color: var(--ytvc-btn-fg);\n  font-family: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  cursor: pointer;\n  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n}\n.ytvc-scroll-btn[hidden] {\n  display: none !important;\n}\n.ytvc-scroll-btn:hover {\n  filter: brightness(1.08);\n}\n";
+	// src/chat/virtual-chat.js
+	var VIRTUAL_CHAT_STYLE_ID = "ytvc-styles";
+	var OVERSCAN_PX = 240;
+	var REENGAGE_BOTTOM_THRESHOLD_PX = 10;
+	var FLOOD_THROTTLE_THRESHOLD = 18;
+	var FLOOD_BATCH_MS = 64;
+	var MAX_REPLAY_QUEUE = 4e3;
+	function createVirtualScrollModel({ maxHistory = 400, overscanPx = OVERSCAN_PX } = {}) {
+		let nextUid = 1;
+		const items = [];
+		const idToUid = /* @__PURE__ */ new Map();
+		let offsets = [0];
+		let dirtyOffsetFrom = 0;
+		function ensureOffsets() {
+			if (dirtyOffsetFrom > items.length) return;
+			if (offsets.length !== items.length + 1) offsets.length = items.length + 1;
+			if (dirtyOffsetFrom === 0) offsets[0] = 0;
+			for (let i = dirtyOffsetFrom; i < items.length; i++) offsets[i + 1] = offsets[i] + items[i].estHeight;
+			dirtyOffsetFrom = items.length + 1;
+		}
+		function appendItems(newItems) {
+			if (!Array.isArray(newItems) || newItems.length === 0) return {
+				added: [],
+				evictedHeight: 0
+			};
+			const added = [];
+			const appendStartIdx = items.length;
+			for (let i = 0; i < newItems.length; i++) {
+				const raw = newItems[i];
+				if (!raw) continue;
+				if (raw.id && idToUid.has(raw.id)) continue;
+				const uid = nextUid++;
+				const entry = Object.assign({}, raw, {
+					uid,
+					estHeight: Number.isFinite(raw.estHeight) && raw.estHeight > 12 ? raw.estHeight : 32,
+					measured: false,
+					deleted: Boolean(raw.deleted)
+				});
+				items.push(entry);
+				if (entry.id) idToUid.set(entry.id, uid);
+				added.push(entry);
+			}
+			if (added.length === 0) return {
+				added,
+				evictedHeight: 0
+			};
+			if (dirtyOffsetFrom > appendStartIdx) dirtyOffsetFrom = appendStartIdx;
+			let evictedHeight = 0;
+			if (items.length > maxHistory) {
+				const overflow = items.length - maxHistory;
+				for (let i = 0; i < overflow; i++) {
+					const evicted = items[i];
+					evictedHeight += evicted.estHeight;
+					if (evicted.id && idToUid.get(evicted.id) === evicted.uid) idToUid.delete(evicted.id);
+				}
+				items.splice(0, overflow);
+				dirtyOffsetFrom = 0;
+			}
+			ensureOffsets();
+			return {
+				added,
+				evictedHeight
+			};
+		}
+		function setItemHeight(index, measuredHeight) {
+			if (index < 0 || index >= items.length) return false;
+			const h = Math.max(20, Math.round(measuredHeight));
+			const item = items[index];
+			item.measured = true;
+			if (item.estHeight === h) return false;
+			item.estHeight = h;
+			if (dirtyOffsetFrom > index) dirtyOffsetFrom = index;
+			return true;
+		}
+		function getTotalHeight() {
+			ensureOffsets();
+			return offsets[items.length] || 0;
+		}
+		function getItemOffset(index) {
+			ensureOffsets();
+			return offsets[index] || 0;
+		}
+		/**
+		* Binary searches cumulative offsets to find `[startIndex, endIndex]` (inclusive)
+		* covering `[scrollTop - overscanPx, scrollTop + viewportHeight + overscanPx]`.
+		*/
+		function getVisibleRange(scrollTop, viewportHeight) {
+			const count = items.length;
+			if (count === 0) return {
+				start: 0,
+				end: -1
+			};
+			ensureOffsets();
+			const minTop = Math.max(0, scrollTop - overscanPx);
+			const maxBottom = Math.max(0, scrollTop + Math.max(0, viewportHeight) + overscanPx);
+			let lo = 0;
+			let hi = count - 1;
+			let start = count - 1;
+			while (lo <= hi) {
+				const mid = lo + hi >>> 1;
+				if (offsets[mid + 1] > minTop) {
+					start = mid;
+					hi = mid - 1;
+				} else lo = mid + 1;
+			}
+			lo = start;
+			hi = count - 1;
+			let end = start;
+			while (lo <= hi) {
+				const mid = lo + hi >>> 1;
+				if (offsets[mid] < maxBottom) {
+					end = mid;
+					lo = mid + 1;
+				} else hi = mid - 1;
+			}
+			return {
+				start,
+				end
+			};
+		}
+		function markDeletedById(targetId) {
+			if (!targetId) return false;
+			let changed = false;
+			for (let i = items.length - 1; i >= 0; i--) if (items[i].id === targetId && !items[i].deleted) {
+				items[i].deleted = true;
+				items[i].measured = false;
+				changed = true;
+				break;
+			}
+			return changed;
+		}
+		function markDeletedByAuthor(channelId) {
+			if (!channelId) return false;
+			let changed = false;
+			for (let i = 0; i < items.length; i++) if (items[i].authorExternalChannelId === channelId && !items[i].deleted) {
+				items[i].deleted = true;
+				items[i].measured = false;
+				changed = true;
+			}
+			return changed;
+		}
+		function replaceById(targetId, replacement) {
+			if (!targetId || !replacement) return false;
+			for (let i = items.length - 1; i >= 0; i--) if (items[i].id === targetId) {
+				const oldUid = items[i].uid;
+				items[i] = Object.assign({}, replacement, {
+					uid: oldUid,
+					estHeight: items[i].estHeight,
+					measured: false,
+					deleted: false
+				});
+				return true;
+			}
+			return false;
+		}
+		function clear() {
+			items.length = 0;
+			idToUid.clear();
+			offsets = [0];
+			dirtyOffsetFrom = 0;
+		}
+		return {
+			items,
+			appendItems,
+			setItemHeight,
+			ensureOffsets,
+			getTotalHeight,
+			getItemOffset,
+			getVisibleRange,
+			markDeletedById,
+			markDeletedByAuthor,
+			replaceById,
+			clear
+		};
+	}
+	function appendRunsToContainer(doc, container, runs) {
+		for (let i = 0; i < runs.length; i++) {
+			const r = runs[i];
+			if (r.t === "text") container.appendChild(doc.createTextNode(r.v));
+			else if (r.t === "emoji" && r.src) {
+				const img = doc.createElement("img");
+				img.className = "ytvc-emoji";
+				img.src = r.src;
+				img.alt = r.alt || "";
+				img.decoding = "async";
+				img.loading = "lazy";
+				img.referrerPolicy = "no-referrer";
+				container.appendChild(img);
+			}
+		}
+	}
+	function appendBadgesToContainer(doc, container, badges) {
+		if (!Array.isArray(badges) || badges.length === 0) return;
+		for (let i = 0; i < badges.length; i++) {
+			const b = badges[i];
+			if (b.type === "img" && b.src) {
+				const img = doc.createElement("img");
+				img.className = "ytvc-badge-icon";
+				img.src = b.src;
+				img.alt = b.label || "";
+				img.title = b.label || "";
+				img.decoding = "async";
+				img.referrerPolicy = "no-referrer";
+				container.appendChild(img);
+			} else if (b.type === "icon" && b.iconType === "MODERATOR") {
+				const tag = doc.createElement("span");
+				tag.className = "ytvc-badge-tag";
+				tag.textContent = "MOD";
+				tag.title = b.label || "Moderator";
+				container.appendChild(tag);
+			}
+		}
+	}
+	function populateRowElement(doc, rowEl, item) {
+		rowEl.textContent = "";
+		if (item.deleted) {
+			const wrap = doc.createElement("div");
+			wrap.className = "ytvc-normal ytvc-deleted";
+			wrap.textContent = "[削除されたメッセージ]";
+			rowEl.appendChild(wrap);
+			return;
+		}
+		if (item.kind === "superchat" || item.kind === "supersticker" || item.kind === "membership") {
+			const card = doc.createElement("div");
+			card.className = "ytvc-card";
+			const header = doc.createElement("div");
+			header.className = "ytvc-card-header";
+			header.style.backgroundColor = item.headerColor || "#1e88e5";
+			header.style.color = item.headerTextColor || "#ffffff";
+			if (item.authorPhoto) {
+				const avatar = doc.createElement("img");
+				avatar.className = "ytvc-avatar";
+				avatar.src = item.authorPhoto;
+				avatar.alt = "";
+				avatar.decoding = "async";
+				avatar.loading = "lazy";
+				avatar.referrerPolicy = "no-referrer";
+				header.appendChild(avatar);
+			}
+			const meta = doc.createElement("div");
+			meta.className = "ytvc-card-meta";
+			if (item.authorName) {
+				const authorEl = doc.createElement("span");
+				authorEl.className = "ytvc-card-author";
+				authorEl.textContent = item.authorName;
+				meta.appendChild(authorEl);
+			}
+			const primaryLine = doc.createElement("span");
+			primaryLine.className = "ytvc-card-amount";
+			primaryLine.textContent = item.kind === "membership" ? item.badgeText || "メンバーシップ" : item.amount || "";
+			meta.appendChild(primaryLine);
+			header.appendChild(meta);
+			if (item.kind === "supersticker" && item.stickerUrl) {
+				const sticker = doc.createElement("img");
+				sticker.className = "ytvc-sticker-img";
+				sticker.src = item.stickerUrl;
+				sticker.alt = item.amount || "Super Sticker";
+				sticker.decoding = "async";
+				sticker.referrerPolicy = "no-referrer";
+				header.appendChild(sticker);
+			}
+			card.appendChild(header);
+			if (item.runs && item.runs.length > 0) {
+				const body = doc.createElement("div");
+				body.className = "ytvc-card-body";
+				body.style.backgroundColor = item.bodyColor || item.headerColor || "#1e88e5";
+				body.style.color = item.bodyTextColor || "#ffffff";
+				appendRunsToContainer(doc, body, item.runs);
+				card.appendChild(body);
+			}
+			rowEl.appendChild(card);
+			return;
+		}
+		const wrap = doc.createElement("div");
+		wrap.className = "ytvc-normal";
+		if (item.authorPhoto) {
+			const avatar = doc.createElement("img");
+			avatar.className = "ytvc-avatar";
+			avatar.src = item.authorPhoto;
+			avatar.alt = "";
+			avatar.decoding = "async";
+			avatar.loading = "lazy";
+			avatar.referrerPolicy = "no-referrer";
+			wrap.appendChild(avatar);
+		}
+		const content = doc.createElement("div");
+		content.className = "ytvc-content";
+		const meta = doc.createElement("span");
+		meta.className = "ytvc-meta";
+		if (item.timestampText) {
+			const timeEl = doc.createElement("span");
+			timeEl.className = "ytvc-time";
+			timeEl.textContent = item.timestampText;
+			meta.appendChild(timeEl);
+		}
+		appendBadgesToContainer(doc, meta, item.badges);
+		if (item.authorName) {
+			const authorEl = doc.createElement("span");
+			authorEl.className = item.authorType ? `ytvc-author ytvc-author-${item.authorType}` : "ytvc-author";
+			authorEl.textContent = item.authorName;
+			meta.appendChild(authorEl);
+		}
+		content.appendChild(meta);
+		const msgEl = doc.createElement("span");
+		msgEl.className = "ytvc-msg";
+		appendRunsToContainer(doc, msgEl, item.runs || []);
+		content.appendChild(msgEl);
+		wrap.appendChild(content);
+		rowEl.appendChild(wrap);
+	}
+	function createVirtualChatController({ doc = document, designSettings = null, onFlowMessages = null } = {}) {
+		const model = createVirtualScrollModel();
+		let rootEl = null;
+		let viewportEl = null;
+		let spacerEl = null;
+		let scrollBtnEl = null;
+		let resizeObserver = null;
+		let mountObserver = null;
+		let mountObserverMode = "none";
+		let mountedHostEl = null;
+		let viewportHeight = 480;
+		let autoScroll = true;
+		let needsBottomSnap = true;
+		let lastScrollTop = 0;
+		let isMounted = false;
+		function normalizeDesign(raw) {
+			return {
+				fontFamily: computeFontFamily({
+					fontPreset: raw?.chatFontPreset || "gothic",
+					customFont: raw?.chatCustomFont || ""
+				}),
+				hideAvatars: Boolean(raw?.optHideChatAvatars),
+				avatarSize: Number(raw?.chatAvatarSize) || 24,
+				twoLine: Boolean(raw?.chatTwoLine),
+				showTime: Boolean(raw?.chatShowTime),
+				showAuthor: raw?.chatShowAuthor !== false,
+				timeFontSize: Number(raw?.chatTimeFontSize) || 11,
+				authorFontSize: Number(raw?.chatAuthorFontSize) || 13,
+				messageFontSize: Number(raw?.chatMessageFontSize) || 13,
+				rowPaddingY: Number.isFinite(Number(raw?.chatRowPaddingY)) ? Number(raw.chatRowPaddingY) : 3,
+				rowPaddingX: Number.isFinite(Number(raw?.chatRowPaddingX)) ? Number(raw.chatRowPaddingX) : 10,
+				avatarGap: Number.isFinite(Number(raw?.chatAvatarGap)) ? Number(raw.chatAvatarGap) : 6,
+				lineHeight: Number.isFinite(Number(raw?.chatLineHeight)) ? Number(raw.chatLineHeight) : 1.25
+			};
+		}
+		let design = normalizeDesign(designSettings);
+		const activeRows = /* @__PURE__ */ new Map();
+		const rowPool = [];
+		let pendingAdds = [];
+		let pendingRender = false;
+		let renderRafId = 0;
+		let floodTimerId = null;
+		let replayQueue = [];
+		let replayCursor = 0;
+		const replaySeenIds = /* @__PURE__ */ new Set();
+		const flowSeenIds = /* @__PURE__ */ new Set();
+		let replayTickTimerId = null;
+		let replayFallbackClockTimerId = null;
+		let hasPlaybackSync = false;
+		let clockBaseVideoMs = 0;
+		let clockBasePerfMs = 0;
+		let clockRate = 1;
+		let clockPaused = false;
+		let lastFlowSentAt = 0;
+		function ensureStyleInjected() {
+			if (!doc.documentElement || doc.getElementById(VIRTUAL_CHAT_STYLE_ID)) return;
+			const styleEl = doc.createElement("style");
+			styleEl.id = VIRTUAL_CHAT_STYLE_ID;
+			styleEl.textContent = virtual_chat_default;
+			(doc.head || doc.documentElement).appendChild(styleEl);
+		}
+		function acquireRowEl() {
+			if (rowPool.length > 0) return rowPool.pop();
+			const row = doc.createElement("div");
+			row.className = "ytvc-row";
+			return row;
+		}
+		function releaseRowEl(el) {
+			el.remove();
+			if (rowPool.length < 48) {
+				el.textContent = "";
+				rowPool.push(el);
+			}
+		}
+		function setViewportScrollTop(nextTop) {
+			if (!viewportEl) return;
+			const clamped = Math.max(0, nextTop);
+			if (Math.abs(viewportEl.scrollTop - clamped) < .5) {
+				lastScrollTop = viewportEl.scrollTop;
+				return;
+			}
+			viewportEl.scrollTop = clamped;
+			lastScrollTop = viewportEl.scrollTop;
+		}
+		function syncDesignToRoot() {
+			if (!rootEl) return;
+			rootEl.classList.toggle("ytvc-hide-avatars", design.hideAvatars);
+			rootEl.classList.toggle("ytvc-two-line", design.twoLine);
+			rootEl.classList.toggle("ytvc-hide-time", !design.showTime);
+			rootEl.classList.toggle("ytvc-hide-author", !design.showAuthor);
+			rootEl.style.setProperty("--ytvc-font-family", design.fontFamily);
+			rootEl.style.setProperty("--ytvc-avatar-size", `${design.avatarSize}px`);
+			rootEl.style.setProperty("--ytvc-time-size", `${design.timeFontSize}px`);
+			rootEl.style.setProperty("--ytvc-author-size", `${design.authorFontSize}px`);
+			rootEl.style.setProperty("--ytvc-msg-size", `${design.messageFontSize}px`);
+			rootEl.style.setProperty("--ytvc-row-py", `${design.rowPaddingY}px`);
+			rootEl.style.setProperty("--ytvc-row-px", `${design.rowPaddingX}px`);
+			rootEl.style.setProperty("--ytvc-avatar-gap", `${design.avatarGap}px`);
+			rootEl.style.setProperty("--ytvc-line-height", String(design.lineHeight));
+		}
+		function buildDom() {
+			if (rootEl) return rootEl;
+			rootEl = doc.createElement("div");
+			rootEl.id = "ytvc-root";
+			syncDesignToRoot();
+			viewportEl = doc.createElement("div");
+			viewportEl.className = "ytvc-viewport";
+			spacerEl = doc.createElement("div");
+			spacerEl.className = "ytvc-spacer";
+			viewportEl.appendChild(spacerEl);
+			scrollBtnEl = doc.createElement("button");
+			scrollBtnEl.type = "button";
+			scrollBtnEl.className = "ytvc-scroll-btn";
+			scrollBtnEl.textContent = "↓ 新着メッセージ";
+			scrollBtnEl.hidden = true;
+			scrollBtnEl.addEventListener("click", () => {
+				autoScroll = true;
+				needsBottomSnap = true;
+				scrollBtnEl.hidden = true;
+				if (viewportEl) {
+					const vh = viewportEl.clientHeight || viewportHeight;
+					setViewportScrollTop(Math.max(0, model.getTotalHeight() - vh));
+				}
+				scheduleRender();
+			});
+			viewportEl.addEventListener("wheel", (e) => {
+				if (!viewportEl || e.deltaY >= 0 || !autoScroll) return;
+				const vh = viewportEl.clientHeight || viewportHeight;
+				if (!(Math.max(viewportEl.scrollHeight || 0, model.getTotalHeight()) > vh + 2)) return;
+				autoScroll = false;
+				needsBottomSnap = false;
+				if (scrollBtnEl) scrollBtnEl.hidden = false;
+			}, { passive: true });
+			viewportEl.addEventListener("scroll", () => {
+				if (!viewportEl) return;
+				const curScrollTop = viewportEl.scrollTop;
+				const prevScrollTop = lastScrollTop;
+				lastScrollTop = curScrollTop;
+				const vh = viewportEl.clientHeight || viewportHeight;
+				const distFromBottom = Math.max(0, Math.max(viewportEl.scrollHeight || 0, model.getTotalHeight()) - vh) - curScrollTop;
+				if (curScrollTop < prevScrollTop - 1) {
+					if (autoScroll) {
+						autoScroll = false;
+						needsBottomSnap = false;
+						if (scrollBtnEl) scrollBtnEl.hidden = false;
+					}
+				} else if (curScrollTop > prevScrollTop + 1 && distFromBottom <= REENGAGE_BOTTOM_THRESHOLD_PX) {
+					if (!autoScroll) {
+						autoScroll = true;
+						if (scrollBtnEl) scrollBtnEl.hidden = true;
+					}
+				}
+				scheduleRender();
+			}, { passive: true });
+			rootEl.appendChild(viewportEl);
+			rootEl.appendChild(scrollBtnEl);
+			return rootEl;
+		}
+		function findActiveItemListHost() {
+			if (typeof doc.querySelectorAll === "function") {
+				const candidates = doc.querySelectorAll("#item-list");
+				if (candidates.length > 1) {
+					for (let i = candidates.length - 1; i >= 0; i--) if (!candidates[i].closest?.("[hidden]")) return candidates[i];
+					return candidates[candidates.length - 1];
+				}
+				if (candidates.length === 1) return candidates[0];
+			}
+			return typeof doc.getElementById === "function" ? doc.getElementById("item-list") : null;
+		}
+		function disconnectMountObserver() {
+			if (mountObserver) {
+				mountObserver.disconnect();
+				mountObserver = null;
+			}
+			mountObserverMode = "none";
+		}
+		function attachShallowHostWatchers(itemListHost) {
+			disconnectMountObserver();
+			if (!itemListHost || typeof MutationObserver !== "function") return;
+			const targets = /* @__PURE__ */ new Set();
+			let cursor = itemListHost;
+			while (cursor && cursor !== doc) {
+				targets.add(cursor);
+				cursor = cursor.parentElement;
+			}
+			if (targets.size === 0) return;
+			mountObserver = new MutationObserver(() => {
+				const currentHost = findActiveItemListHost();
+				if (!(!rootEl || !rootEl.isConnected || !currentHost || rootEl.parentElement !== currentHost)) return;
+				if (currentHost) mountIntoHost();
+				else startBootstrapMountObserver();
+			});
+			for (const target of targets) if (target === itemListHost) mountObserver.observe(target, {
+				childList: true,
+				attributes: true,
+				attributeFilter: ["hidden"]
+			});
+			else mountObserver.observe(target, { childList: true });
+			mountObserverMode = "shallow";
+		}
+		function startBootstrapMountObserver() {
+			if (mountObserverMode === "bootstrap") return;
+			disconnectMountObserver();
+			if (typeof MutationObserver !== "function" || !doc.documentElement) return;
+			mountObserver = new MutationObserver(() => {
+				if (mountIntoHost()) {}
+			});
+			mountObserver.observe(doc.documentElement, {
+				childList: true,
+				subtree: true
+			});
+			mountObserverMode = "bootstrap";
+		}
+		function mountIntoHost() {
+			const itemListHost = findActiveItemListHost();
+			if (!itemListHost) return false;
+			ensureStyleInjected();
+			buildDom();
+			const reattached = !rootEl.isConnected || rootEl.parentElement !== itemListHost;
+			if (rootEl.parentElement !== itemListHost) itemListHost.appendChild(rootEl);
+			doc.documentElement.classList.add("ytvc-active");
+			isMounted = true;
+			const hostChanged = mountedHostEl !== itemListHost;
+			mountedHostEl = itemListHost;
+			if (hostChanged || mountObserverMode !== "shallow") attachShallowHostWatchers(itemListHost);
+			const measuredH = viewportEl.clientHeight;
+			if (measuredH > 0) viewportHeight = measuredH;
+			if (reattached && autoScroll) needsBottomSnap = true;
+			if (!resizeObserver && typeof ResizeObserver === "function") {
+				resizeObserver = new ResizeObserver((entries) => {
+					const rect = entries[0]?.contentRect;
+					if (!rect || rect.height <= 0) return;
+					const nextH = Math.round(rect.height);
+					if (nextH !== viewportHeight) {
+						viewportHeight = nextH;
+						if (autoScroll) needsBottomSnap = true;
+						for (let i = 0; i < model.items.length; i++) model.items[i].measured = false;
+						scheduleRender();
+					}
+				});
+				resizeObserver.observe(viewportEl);
+			}
+			scheduleRender();
+			return true;
+		}
+		function startMountWatcher() {
+			if (!mountIntoHost()) startBootstrapMountObserver();
+		}
+		function flushPendingAdds() {
+			if (pendingAdds.length === 0) return;
+			const incoming = pendingAdds;
+			pendingAdds = [];
+			const { added, evictedHeight } = model.appendItems(incoming);
+			if (added.length > 0 && autoScroll) needsBottomSnap = true;
+			if (!autoScroll && evictedHeight > 0 && viewportEl) setViewportScrollTop(Math.max(0, viewportEl.scrollTop - evictedHeight));
+		}
+		function renderFrame() {
+			renderRafId = 0;
+			pendingRender = false;
+			flushPendingAdds();
+			if (rootEl && !rootEl.isConnected) mountIntoHost();
+			if (!isMounted || !viewportEl || !spacerEl || doc.hidden) return;
+			const totalBefore = model.getTotalHeight();
+			spacerEl.style.height = `${totalBefore}px`;
+			if (autoScroll && needsBottomSnap) {
+				needsBottomSnap = false;
+				setViewportScrollTop(Math.max(0, totalBefore - viewportHeight));
+			}
+			const scrollTop = viewportEl.scrollTop;
+			const { start, end } = model.getVisibleRange(scrollTop, viewportHeight);
+			const neededUids = /* @__PURE__ */ new Set();
+			const newlyMeasured = [];
+			const frag = doc.createDocumentFragment();
+			for (let i = start; i <= end; i++) {
+				const item = model.items[i];
+				if (!item) continue;
+				neededUids.add(item.uid);
+				const y = model.getItemOffset(i);
+				let record = activeRows.get(item.uid);
+				if (!record) {
+					const el = acquireRowEl();
+					populateRowElement(doc, el, item);
+					el.style.transform = `translate3d(0, ${y}px, 0)`;
+					frag.appendChild(el);
+					record = {
+						el,
+						y,
+						deleted: item.deleted
+					};
+					activeRows.set(item.uid, record);
+					newlyMeasured.push({
+						index: i,
+						el
+					});
+				} else {
+					if (record.deleted !== item.deleted) {
+						populateRowElement(doc, record.el, item);
+						record.deleted = item.deleted;
+						newlyMeasured.push({
+							index: i,
+							el: record.el
+						});
+					} else if (!item.measured) newlyMeasured.push({
+						index: i,
+						el: record.el
+					});
+					if (record.y !== y) {
+						record.el.style.transform = `translate3d(0, ${y}px, 0)`;
+						record.y = y;
+					}
+				}
+			}
+			if (frag.childNodes.length > 0) spacerEl.appendChild(frag);
+			for (const [uid, record] of activeRows.entries()) if (!neededUids.has(uid)) {
+				releaseRowEl(record.el);
+				activeRows.delete(uid);
+			}
+			let heightsChanged = false;
+			for (let i = 0; i < newlyMeasured.length; i++) {
+				const { index, el } = newlyMeasured[i];
+				const h = el.offsetHeight;
+				if (h > 0 && model.setItemHeight(index, h)) heightsChanged = true;
+			}
+			if (heightsChanged) {
+				const totalAfter = model.getTotalHeight();
+				spacerEl.style.height = `${totalAfter}px`;
+				for (let i = start; i <= end; i++) {
+					const item = model.items[i];
+					if (!item) continue;
+					const record = activeRows.get(item.uid);
+					if (!record) continue;
+					const nextY = model.getItemOffset(i);
+					if (record.y !== nextY) {
+						record.el.style.transform = `translate3d(0, ${nextY}px, 0)`;
+						record.y = nextY;
+					}
+				}
+				if (autoScroll) setViewportScrollTop(Math.max(0, totalAfter - viewportHeight));
+			}
+			if (scrollBtnEl) scrollBtnEl.hidden = autoScroll;
+		}
+		function scheduleRender() {
+			if (doc.hidden) return;
+			if (pendingRender) return;
+			pendingRender = true;
+			if (pendingAdds.length >= FLOOD_THROTTLE_THRESHOLD && !floodTimerId) {
+				floodTimerId = nativeSetTimeout(() => {
+					floodTimerId = null;
+					if (!renderRafId) renderRafId = nativeRAF(renderFrame);
+				}, FLOOD_BATCH_MS);
+				return;
+			}
+			if (!renderRafId) renderRafId = nativeRAF(renderFrame);
+		}
+		function rememberFlowId(id) {
+			if (!id) return true;
+			if (flowSeenIds.has(id)) return false;
+			flowSeenIds.add(id);
+			if (flowSeenIds.size > 3e3) {
+				let removed = 0;
+				for (const key of flowSeenIds) {
+					flowSeenIds.delete(key);
+					if (++removed >= 1e3) break;
+				}
+			}
+			return true;
+		}
+		function getFlowDedupeId(item) {
+			if (!item) return "";
+			if (item.id) return item.id;
+			if (item.timestampUsec && item.authorName) return `ts:${item.timestampUsec}:${item.authorName}:${item.kind || ""}`;
+			return "";
+		}
+		function emitToFlowChat(items) {
+			if (typeof onFlowMessages !== "function" || !items || items.length === 0) return;
+			const now = performance.now();
+			const batch = [];
+			for (let i = 0; i < items.length; i++) {
+				const item = items[i];
+				const flowMsg = item?.flowMsg;
+				if (!flowMsg) continue;
+				const dedupeId = getFlowDedupeId(item);
+				if (dedupeId && !rememberFlowId(dedupeId)) continue;
+				batch.push(Object.assign({}, flowMsg, {
+					id: dedupeId || void 0,
+					delayMs: items.length > 1 ? Math.min(180, Math.round(i / items.length * 160)) : 0
+				}));
+			}
+			if (batch.length > 0) {
+				lastFlowSentAt = now;
+				onFlowMessages(batch);
+			}
+		}
+		const REPLAY_FLOW_WINDOW_MS = 2500;
+		const MAX_REPLAY_FLOW_BURST = 32;
+		function getCurrentReplayTimeMs() {
+			if (clockPaused || clockBasePerfMs === 0) return clockBaseVideoMs;
+			return clockBaseVideoMs + (performance.now() - clockBasePerfMs) * clockRate;
+		}
+		function stopReplayTimer() {
+			if (replayTickTimerId !== null) {
+				nativeClearTimeout(replayTickTimerId);
+				replayTickTimerId = null;
+			}
+		}
+		function clearFallbackClockTimer() {
+			if (replayFallbackClockTimerId !== null) {
+				nativeClearTimeout(replayFallbackClockTimerId);
+				replayFallbackClockTimerId = null;
+			}
+		}
+		function enqueueReplayEntries(entries) {
+			if (!Array.isArray(entries) || entries.length === 0) return;
+			let needsSort = false;
+			let lastOffset = replayQueue.length > replayCursor ? replayQueue[replayQueue.length - 1].offsetMs : -1e400;
+			for (let i = 0; i < entries.length; i++) {
+				const entry = entries[i];
+				if (!entry || !entry.item) continue;
+				const id = entry.item.id;
+				if (id) {
+					if (replaySeenIds.has(id)) continue;
+					replaySeenIds.add(id);
+					if (replaySeenIds.size > 3e3) {
+						let removed = 0;
+						for (const key of replaySeenIds) {
+							replaySeenIds.delete(key);
+							if (++removed >= 1e3) break;
+						}
+					}
+				}
+				if (entry.offsetMs < lastOffset) needsSort = true;
+				lastOffset = entry.offsetMs;
+				replayQueue.push(entry);
+			}
+			if (needsSort && replayQueue.length - replayCursor > 1) {
+				if (replayCursor > 0) {
+					replayQueue = replayQueue.slice(replayCursor);
+					replayCursor = 0;
+				}
+				replayQueue.sort((a, b) => a.offsetMs - b.offsetMs);
+			}
+			if (replayQueue.length > MAX_REPLAY_QUEUE) {
+				replayQueue = replayQueue.slice(replayQueue.length - MAX_REPLAY_QUEUE);
+				replayCursor = 0;
+			}
+		}
+		function drainReplayQueue() {
+			stopReplayTimer();
+			if (clockPaused) return;
+			if (replayCursor >= replayQueue.length) {
+				replayQueue = [];
+				replayCursor = 0;
+				return;
+			}
+			const curMs = getCurrentReplayTimeMs();
+			const panelItems = [];
+			const flowCandidates = [];
+			while (replayCursor < replayQueue.length && replayQueue[replayCursor].offsetMs <= curMs + 180) {
+				const entry = replayQueue[replayCursor];
+				panelItems.push(entry.item);
+				if (entry.offsetMs >= curMs - REPLAY_FLOW_WINDOW_MS) flowCandidates.push(entry.item);
+				replayCursor++;
+			}
+			if (panelItems.length > 0) {
+				pendingAdds.push(...panelItems);
+				scheduleRender();
+			}
+			if (flowCandidates.length > 0) emitToFlowChat(flowCandidates.length > MAX_REPLAY_FLOW_BURST ? flowCandidates.slice(flowCandidates.length - MAX_REPLAY_FLOW_BURST) : flowCandidates);
+			if (replayCursor > 256) {
+				replayQueue = replayQueue.slice(replayCursor);
+				replayCursor = 0;
+			}
+			if (replayCursor < replayQueue.length && !clockPaused) {
+				const nextOffsetMs = replayQueue[replayCursor].offsetMs;
+				replayTickTimerId = nativeSetTimeout(drainReplayQueue, Math.max(40, Math.min(500, Math.round((nextOffsetMs - curMs) / clockRate))));
+			}
+		}
+		function syncPlaybackClock({ currentTimeMs, playbackRate = 1, paused = false }) {
+			if (!Number.isFinite(currentTimeMs)) return;
+			clearFallbackClockTimer();
+			const prevMs = hasPlaybackSync ? getCurrentReplayTimeMs() : currentTimeMs;
+			hasPlaybackSync = true;
+			clockBaseVideoMs = currentTimeMs;
+			clockBasePerfMs = performance.now();
+			clockRate = Math.max(.25, Math.min(4, Number(playbackRate) || 1));
+			clockPaused = Boolean(paused);
+			if (currentTimeMs < prevMs - 3e3) {
+				replaySeenIds.clear();
+				flowSeenIds.clear();
+			}
+			if (!clockPaused && replayCursor < replayQueue.length) drainReplayQueue();
+			else if (clockPaused) stopReplayTimer();
+		}
+		function handleSeek(phase = "seeking") {
+			if (phase === "seeked") {
+				if (!clockPaused && replayCursor < replayQueue.length) drainReplayQueue();
+				return;
+			}
+			stopReplayTimer();
+			replayQueue = [];
+			replayCursor = 0;
+			replaySeenIds.clear();
+			flowSeenIds.clear();
+			pendingAdds = [];
+			model.clear();
+			for (const record of activeRows.values()) releaseRowEl(record.el);
+			activeRows.clear();
+			autoScroll = true;
+			needsBottomSnap = true;
+			scheduleRender();
+		}
+		function handleInterceptedPayload(payload) {
+			if (!payload) return;
+			if (payload.adds && payload.adds.length > 0) {
+				pendingAdds.push(...payload.adds);
+				scheduleRender();
+				if (payload.isInitial) for (let i = 0; i < payload.adds.length; i++) {
+					const id = getFlowDedupeId(payload.adds[i]);
+					if (id) rememberFlowId(id);
+				}
+				else emitToFlowChat(payload.adds);
+			}
+			if (payload.replayAdds && payload.replayAdds.length > 0) {
+				if (payload.isInitial) {
+					const curMs = hasPlaybackSync ? getCurrentReplayTimeMs() : 0;
+					const pastItems = [];
+					const futureEntries = [];
+					for (let i = 0; i < payload.replayAdds.length; i++) {
+						const entry = payload.replayAdds[i];
+						if (hasPlaybackSync && entry.offsetMs <= curMs - 200) {
+							pastItems.push(entry.item);
+							if (entry.item.id) replaySeenIds.add(entry.item.id);
+						} else if (!hasPlaybackSync && entry.offsetMs <= 0) {
+							pastItems.push(entry.item);
+							if (entry.item.id) replaySeenIds.add(entry.item.id);
+						} else futureEntries.push(entry);
+					}
+					if (pastItems.length > 0) {
+						pendingAdds.push(...pastItems);
+						scheduleRender();
+					}
+					if (futureEntries.length > 0) enqueueReplayEntries(futureEntries);
+				} else enqueueReplayEntries(payload.replayAdds);
+				if (hasPlaybackSync || clockBasePerfMs > 0) {
+					if (!clockPaused) drainReplayQueue();
+				} else if (replayFallbackClockTimerId === null) {
+					const firstOffset = Math.max(0, payload.replayAdds[0].offsetMs);
+					replayFallbackClockTimerId = nativeSetTimeout(() => {
+						replayFallbackClockTimerId = null;
+						if (!hasPlaybackSync && clockBasePerfMs === 0) {
+							clockBaseVideoMs = firstOffset < 6e4 ? 0 : firstOffset;
+							clockBasePerfMs = performance.now();
+							drainReplayQueue();
+						}
+					}, 500);
+				}
+			}
+			let mutatedExisting = false;
+			if (payload.deletesById) {
+				for (let i = 0; i < payload.deletesById.length; i++) if (model.markDeletedById(payload.deletesById[i])) mutatedExisting = true;
+			}
+			if (payload.deletesByAuthor) {
+				for (let i = 0; i < payload.deletesByAuthor.length; i++) if (model.markDeletedByAuthor(payload.deletesByAuthor[i])) mutatedExisting = true;
+			}
+			if (payload.replacements) for (let i = 0; i < payload.replacements.length; i++) {
+				const rep = payload.replacements[i];
+				if (model.replaceById(rep.targetItemId, rep.item)) mutatedExisting = true;
+			}
+			if (mutatedExisting) scheduleRender();
+		}
+		const onVisibilityChange = () => {
+			if (!doc.hidden) scheduleRender();
+		};
+		doc.addEventListener("visibilitychange", onVisibilityChange, { passive: true });
+		function applyDesignSettings(nextSettings) {
+			if (!nextSettings || typeof nextSettings !== "object") return;
+			const next = normalizeDesign(nextSettings);
+			const changed = next.fontFamily !== design.fontFamily || next.hideAvatars !== design.hideAvatars || next.avatarSize !== design.avatarSize || next.twoLine !== design.twoLine || next.showTime !== design.showTime || next.showAuthor !== design.showAuthor || next.timeFontSize !== design.timeFontSize || next.authorFontSize !== design.authorFontSize || next.messageFontSize !== design.messageFontSize || next.rowPaddingY !== design.rowPaddingY || next.rowPaddingX !== design.rowPaddingX || next.avatarGap !== design.avatarGap || next.lineHeight !== design.lineHeight;
+			design = next;
+			syncDesignToRoot();
+			if (changed) {
+				for (let i = 0; i < model.items.length; i++) model.items[i].measured = false;
+				if (autoScroll) needsBottomSnap = true;
+				scheduleRender();
+			}
+		}
+		function start() {
+			if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", startMountWatcher, { once: true });
+			else startMountWatcher();
+		}
+		function destroy() {
+			stopReplayTimer();
+			clearFallbackClockTimer();
+			if (renderRafId) {
+				nativeCancelRAF(renderRafId);
+				renderRafId = 0;
+			}
+			if (floodTimerId !== null) {
+				nativeClearTimeout(floodTimerId);
+				floodTimerId = null;
+			}
+			disconnectMountObserver();
+			mountedHostEl = null;
+			if (resizeObserver) {
+				resizeObserver.disconnect();
+				resizeObserver = null;
+			}
+			doc.removeEventListener("visibilitychange", onVisibilityChange);
+			doc.documentElement?.classList.remove("ytvc-active");
+			rootEl?.remove();
+			isMounted = false;
+		}
+		return {
+			start,
+			destroy,
+			handleInterceptedPayload,
+			syncPlaybackClock,
+			handleSeek,
+			applyDesignSettings,
+			getStats: () => ({
+				historyCount: model.items.length,
+				renderedDomRows: activeRows.size,
+				pooledRows: rowPool.length,
+				lastFlowSentAt
+			})
+		};
+	}
 	// src/chat/chat-frame.js
-	function initChatFrame() {
-		if (window.self === window.top) return;
+	function isEmbeddedInSameOriginYouTube() {
+		if (window.self === window.top) return false;
 		try {
 			const embedDomain = new URLSearchParams(window.location.search).get("embed_domain");
-			if (embedDomain && !/(^|\.)youtube\.com$/i.test(embedDomain)) return;
+			if (embedDomain && !/(^|\.)youtube\.com$/i.test(embedDomain)) return false;
 		} catch {}
 		try {
 			const ancestors = window.location.ancestorOrigins;
-			if (ancestors && ancestors.length > 0 && ancestors[0] !== window.location.origin) return;
+			if (ancestors && ancestors.length > 0 && ancestors[0] !== window.location.origin) return false;
 		} catch {
-			if (document.referrer && !/^https:\/\/([^/]+\.)?youtube\.com(\/|$)/i.test(document.referrer)) return;
+			if (document.referrer && !/^https:\/\/([^/]+\.)?youtube\.com(\/|$)/i.test(document.referrer)) return false;
+		}
+		return true;
+	}
+	function initChatFrame({ chatInterceptor = null, initialSettings = null } = {}) {
+		const canBridgeToParent = isEmbeddedInSameOriginYouTube();
+		const startSettings = initialSettings || loadSettings();
+		const bootedWithVirtualChat = Boolean(chatInterceptor && chatInterceptor.isActive());
+		let reloadingForMode = false;
+		function reloadIfVirtualModeChanged(nextOptVirtualChat) {
+			if (reloadingForMode) return;
+			if (Boolean(nextOptVirtualChat) === bootedWithVirtualChat) return;
+			reloadingForMode = true;
+			try {
+				window.location.reload();
+			} catch {
+				reloadingForMode = false;
+			}
+		}
+		if (bootedWithVirtualChat) {
+			let settingsEnabled = startSettings.enabled;
+			let parentActive = true;
+			let frameHidden = document.hidden;
+			const shouldSendFlow = () => canBridgeToParent && settingsEnabled && parentActive && !frameHidden;
+			function sendVirtualBatchToParent(batch) {
+				if (!shouldSendFlow() || !batch || batch.length === 0) return;
+				try {
+					window.parent.postMessage({
+						[MSG_FLAG]: true,
+						type: "CHAT_BATCH",
+						payload: batch
+					}, window.location.origin);
+				} catch {}
+			}
+			const virtualChat = createVirtualChatController({
+				doc: document,
+				designSettings: startSettings,
+				onFlowMessages: sendVirtualBatchToParent
+			});
+			chatInterceptor.setConsumer((payload) => {
+				virtualChat.handleInterceptedPayload(payload);
+			});
+			virtualChat.start();
+			if (canBridgeToParent) {
+				let hasAuthoritativeSync = false;
+				let lastNativeProgressMs = -1;
+				window.addEventListener("message", (event) => {
+					if (event.source !== window.parent || event.origin !== window.location.origin) return;
+					const data = event.data;
+					if (!data) return;
+					if (data["__ytFlowChat"] === true) {
+						if (data.type === "CHAT_CONTROL") {
+							parentActive = Boolean(data.active);
+							return;
+						}
+						if (data.type === "CHAT_SEEK") {
+							virtualChat.handleSeek(data.phase);
+							return;
+						}
+						if (data.type === "CHAT_PLAYBACK_SYNC") {
+							hasAuthoritativeSync = true;
+							virtualChat.syncPlaybackClock(data);
+							return;
+						}
+						if (data.type === "CHAT_DESIGN_SYNC" && data.settings) {
+							virtualChat.applyDesignSettings(sanitizeSettings(data.settings));
+							return;
+						}
+						if (data.type === "CHAT_RELOAD_FOR_MODE") reloadIfVirtualModeChanged(data.optVirtualChat);
+						return;
+					}
+					if (!hasAuthoritativeSync && typeof data === "object" && typeof data["yt-player-video-progress"] === "number" && Number.isFinite(data["yt-player-video-progress"])) {
+						const progressMs = Math.round(data["yt-player-video-progress"] * 1e3);
+						const isStalledOrPaused = lastNativeProgressMs >= 0 && progressMs === lastNativeProgressMs;
+						lastNativeProgressMs = progressMs;
+						virtualChat.syncPlaybackClock({
+							currentTimeMs: progressMs,
+							paused: isStalledOrPaused
+						});
+					}
+				});
+				try {
+					window.parent.postMessage({
+						[MSG_FLAG]: true,
+						type: "CHAT_FRAME_READY"
+					}, window.location.origin);
+				} catch {}
+			}
+			document.addEventListener("visibilitychange", () => {
+				frameHidden = document.hidden;
+			});
+			if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(STORAGE_KEY, (_name, _oldVal, newVal) => {
+				const next = sanitizeSettings(newVal);
+				settingsEnabled = next.enabled;
+				reloadIfVirtualModeChanged(next.optVirtualChat);
+				virtualChat.applyDesignSettings(next);
+			});
+			return;
+		}
+		if (!canBridgeToParent) {
+			if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(STORAGE_KEY, (_name, _oldVal, newVal) => {
+				reloadIfVirtualModeChanged(sanitizeSettings(newVal).optVirtualChat);
+			});
+			return;
 		}
 		let processedNodes = /* @__PURE__ */ new WeakSet();
 		const seenIds = /* @__PURE__ */ new Set();
@@ -890,6 +1988,10 @@
 				syncActiveState();
 				return;
 			}
+			if (data.type === "CHAT_RELOAD_FOR_MODE") {
+				reloadIfVirtualModeChanged(data.optVirtualChat);
+				return;
+			}
 			if (data.type === "CHAT_SEEK") {
 				seenIds.clear();
 				clearPendingFlush();
@@ -904,7 +2006,9 @@
 			syncActiveState();
 		});
 		if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(STORAGE_KEY, (_name, _oldVal, newVal) => {
-			settingsEnabled = sanitizeSettings(newVal).enabled;
+			const next = sanitizeSettings(newVal);
+			settingsEnabled = next.enabled;
+			reloadIfVirtualModeChanged(next.optVirtualChat);
 			syncActiveState();
 		});
 		syncActiveState();
@@ -1102,6 +2206,1293 @@
 			} else if (c.reloadContinuationData?.continuation && !result.next) result.next = c.reloadContinuationData.continuation;
 		}
 		return result;
+	}
+	// src/chat/chat-data-parser.js
+	var DEFAULT_ROW_HEIGHT_NORMAL = 32;
+	var DEFAULT_ROW_HEIGHT_SUPERCHAT = 74;
+	var DEFAULT_ROW_HEIGHT_SUPERSTICKER = 82;
+	var DEFAULT_ROW_HEIGHT_MEMBERSHIP = 62;
+	/**
+	* Downscales YouTube avatar URLs to 32px so Virtual Chat downloads minimal bytes.
+	*/
+	function optimizeAvatarUrl(url) {
+		const normalized = normalizeHttpsUrl(url);
+		if (!normalized) return "";
+		return normalized.replace(/=s\d+-c-k-c0x00ffffff-no-rj/i, "=s32-c-k-c0x00ffffff-no-rj");
+	}
+	function extractAvatarUrl(authorPhoto) {
+		const thumbs = authorPhoto?.thumbnails;
+		if (!Array.isArray(thumbs) || thumbs.length === 0) return "";
+		return optimizeAvatarUrl(thumbs[0]?.url || "");
+	}
+	function extractAuthorBadges(authorBadges) {
+		const badges = [];
+		let authorType = "";
+		if (!Array.isArray(authorBadges)) return {
+			badges,
+			authorType
+		};
+		for (let i = 0; i < authorBadges.length; i++) {
+			const b = authorBadges[i]?.liveChatAuthorBadgeRenderer;
+			if (!b) continue;
+			const label = b.tooltip || b.accessibility?.accessibilityData?.label || "";
+			const iconType = b.icon?.iconType || "";
+			const customThumbs = b.customThumbnail?.thumbnails;
+			if (iconType === "OWNER") {
+				authorType = "owner";
+				badges.push({
+					type: "icon",
+					iconType: "OWNER",
+					label: label || "Owner"
+				});
+			} else if (iconType === "MODERATOR") {
+				if (authorType !== "owner") authorType = "moderator";
+				badges.push({
+					type: "icon",
+					iconType: "MODERATOR",
+					label: label || "Moderator"
+				});
+			} else if (iconType === "VERIFIED") badges.push({
+				type: "icon",
+				iconType: "VERIFIED",
+				label: label || "Verified"
+			});
+			else if (Array.isArray(customThumbs) && customThumbs.length > 0) {
+				if (!authorType) authorType = "member";
+				const src = normalizeHttpsUrl(customThumbs[0]?.url || "");
+				if (src) badges.push({
+					type: "img",
+					src,
+					label
+				});
+			}
+		}
+		return {
+			badges,
+			authorType
+		};
+	}
+	function formatTimestampText(renderer) {
+		const direct = extractPlainTextFromInnerTube(renderer?.timestampText);
+		if (direct) return direct;
+		const usec = Number(renderer?.timestampUsec);
+		if (Number.isFinite(usec) && usec > 0) try {
+			const d = new Date(Math.floor(usec / 1e3));
+			return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+		} catch {
+			return "";
+		}
+		return "";
+	}
+	/**
+	* Parses an InnerTube chat `item` object into a rich Virtual Chat record
+	* plus a compact Flow Chat message payload (`flowMsg`).
+	*/
+	function parseVirtualChatItem(item) {
+		if (!item || typeof item !== "object") return null;
+		if (item.liveChatTextMessageRenderer) {
+			const r = item.liveChatTextMessageRenderer;
+			const runs = extractRunsFromInnerTube(r.message);
+			if (!hasVisibleRuns(runs)) return null;
+			const { badges, authorType } = extractAuthorBadges(r.authorBadges);
+			return {
+				id: r.id || "",
+				authorExternalChannelId: r.authorExternalChannelId || "",
+				kind: "normal",
+				authorName: extractPlainTextFromInnerTube(r.authorName),
+				authorPhoto: extractAvatarUrl(r.authorPhoto),
+				authorType,
+				badges,
+				timestampText: formatTimestampText(r),
+				timestampUsec: r.timestampUsec ? Number(r.timestampUsec) : 0,
+				runs,
+				estHeight: DEFAULT_ROW_HEIGHT_NORMAL,
+				flowMsg: {
+					kind: "normal",
+					runs
+				}
+			};
+		}
+		if (item.liveChatPaidMessageRenderer) {
+			const r = item.liveChatPaidMessageRenderer;
+			const amount = extractPlainTextFromInnerTube(r.purchaseAmountText);
+			const runs = extractRunsFromInnerTube(r.message);
+			if (!amount && !hasVisibleRuns(runs)) return null;
+			const { badges, authorType } = extractAuthorBadges(r.authorBadges);
+			const headerColor = argbIntToCssColor(r.headerBackgroundColor) || "#1e88e5";
+			const bodyColor = argbIntToCssColor(r.bodyBackgroundColor) || headerColor;
+			const headerTextColor = argbIntToCssColor(r.headerTextColor) || "#ffffff";
+			const bodyTextColor = argbIntToCssColor(r.bodyTextColor) || "#ffffff";
+			return {
+				id: r.id || "",
+				authorExternalChannelId: r.authorExternalChannelId || "",
+				kind: "superchat",
+				authorName: extractPlainTextFromInnerTube(r.authorName),
+				authorPhoto: extractAvatarUrl(r.authorPhoto),
+				authorType,
+				badges,
+				timestampText: formatTimestampText(r),
+				timestampUsec: r.timestampUsec ? Number(r.timestampUsec) : 0,
+				amount,
+				headerColor,
+				bodyColor,
+				headerTextColor,
+				bodyTextColor,
+				runs,
+				estHeight: runs.length > 0 ? DEFAULT_ROW_HEIGHT_SUPERCHAT : 46,
+				flowMsg: {
+					kind: "superchat",
+					amount,
+					accentColor: bodyColor || headerColor,
+					runs
+				}
+			};
+		}
+		if (item.liveChatPaidStickerRenderer) {
+			const r = item.liveChatPaidStickerRenderer;
+			const amount = extractPlainTextFromInnerTube(r.purchaseAmountText);
+			const thumbs = r.sticker?.thumbnails;
+			const stickerUrl = normalizeHttpsUrl((Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1] : null)?.url || "");
+			if (!amount && !stickerUrl) return null;
+			const { badges, authorType } = extractAuthorBadges(r.authorBadges);
+			const bodyColor = argbIntToCssColor(r.backgroundColor) || argbIntToCssColor(r.moneyChipBackgroundColor) || "#1e88e5";
+			const bodyTextColor = argbIntToCssColor(r.moneyChipTextColor) || "#ffffff";
+			return {
+				id: r.id || "",
+				authorExternalChannelId: r.authorExternalChannelId || "",
+				kind: "supersticker",
+				authorName: extractPlainTextFromInnerTube(r.authorName),
+				authorPhoto: extractAvatarUrl(r.authorPhoto),
+				authorType,
+				badges,
+				timestampText: formatTimestampText(r),
+				timestampUsec: r.timestampUsec ? Number(r.timestampUsec) : 0,
+				amount,
+				stickerUrl,
+				headerColor: bodyColor,
+				bodyColor,
+				headerTextColor: bodyTextColor,
+				bodyTextColor,
+				runs: [],
+				estHeight: DEFAULT_ROW_HEIGHT_SUPERSTICKER,
+				flowMsg: {
+					kind: "supersticker",
+					amount,
+					stickerUrl,
+					accentColor: bodyColor,
+					runs: []
+				}
+			};
+		}
+		if (item.liveChatMembershipItemRenderer) {
+			const r = item.liveChatMembershipItemRenderer;
+			const headerPrimary = extractPlainTextFromInnerTube(r.headerPrimaryText);
+			const headerSub = extractPlainTextFromInnerTube(r.headerSubtext);
+			const runs = extractRunsFromInnerTube(r.message);
+			const badgeText = headerPrimary || headerSub || "メンバーシップ";
+			if (!headerPrimary && !headerSub && !hasVisibleRuns(runs)) return null;
+			const { badges, authorType } = extractAuthorBadges(r.authorBadges);
+			return {
+				id: r.id || "",
+				authorExternalChannelId: r.authorExternalChannelId || "",
+				kind: "membership",
+				authorName: extractPlainTextFromInnerTube(r.authorName),
+				authorPhoto: extractAvatarUrl(r.authorPhoto),
+				authorType: authorType || "member",
+				badges,
+				timestampText: formatTimestampText(r),
+				timestampUsec: r.timestampUsec ? Number(r.timestampUsec) : 0,
+				badgeText,
+				subText: headerPrimary && headerSub ? headerSub : "",
+				headerColor: DEFAULT_ACCENT_MEMBERSHIP,
+				bodyColor: DEFAULT_ACCENT_MEMBERSHIP,
+				headerTextColor: "#ffffff",
+				bodyTextColor: "#ffffff",
+				runs,
+				estHeight: DEFAULT_ROW_HEIGHT_MEMBERSHIP,
+				flowMsg: {
+					kind: "membership",
+					badgeText,
+					accentColor: DEFAULT_ACCENT_MEMBERSHIP,
+					runs
+				}
+			};
+		}
+		if (item.liveChatSponsorshipsGiftPurchaseAnnouncementRenderer) {
+			const r = item.liveChatSponsorshipsGiftPurchaseAnnouncementRenderer;
+			const header = r.header?.liveChatSponsorshipsHeaderRenderer || r.header?.liveChatSponsorshipsHeader || null;
+			const runs = extractRunsFromInnerTube(header?.primaryText || r.primaryText);
+			if (!hasVisibleRuns(runs)) return null;
+			const { badges, authorType } = extractAuthorBadges(header?.authorBadges);
+			return {
+				id: r.id || "",
+				authorExternalChannelId: r.authorExternalChannelId || "",
+				kind: "membership",
+				authorName: extractPlainTextFromInnerTube(header?.authorName),
+				authorPhoto: extractAvatarUrl(header?.authorPhoto),
+				authorType: authorType || "member",
+				badges,
+				timestampText: formatTimestampText(r),
+				timestampUsec: r.timestampUsec ? Number(r.timestampUsec) : 0,
+				badgeText: "ギフト",
+				subText: "",
+				headerColor: DEFAULT_ACCENT_MEMBERSHIP,
+				bodyColor: DEFAULT_ACCENT_MEMBERSHIP,
+				headerTextColor: "#ffffff",
+				bodyTextColor: "#ffffff",
+				runs,
+				estHeight: DEFAULT_ROW_HEIGHT_MEMBERSHIP,
+				flowMsg: {
+					kind: "membership",
+					badgeText: "ギフト",
+					accentColor: DEFAULT_ACCENT_MEMBERSHIP,
+					runs
+				}
+			};
+		}
+		if (item.liveChatSponsorshipsGiftRedemptionAnnouncementRenderer) {
+			const r = item.liveChatSponsorshipsGiftRedemptionAnnouncementRenderer;
+			const runs = extractRunsFromInnerTube(r.message || r.primaryText);
+			if (!hasVisibleRuns(runs)) return null;
+			const { badges, authorType } = extractAuthorBadges(r.authorBadges);
+			return {
+				id: r.id || "",
+				authorExternalChannelId: r.authorExternalChannelId || "",
+				kind: "membership",
+				authorName: extractPlainTextFromInnerTube(r.authorName),
+				authorPhoto: extractAvatarUrl(r.authorPhoto),
+				authorType: authorType || "member",
+				badges,
+				timestampText: formatTimestampText(r),
+				timestampUsec: r.timestampUsec ? Number(r.timestampUsec) : 0,
+				badgeText: "メンバー",
+				subText: "",
+				headerColor: DEFAULT_ACCENT_MEMBERSHIP,
+				bodyColor: DEFAULT_ACCENT_MEMBERSHIP,
+				headerTextColor: "#ffffff",
+				bodyTextColor: "#ffffff",
+				runs,
+				estHeight: DEFAULT_ROW_HEIGHT_MEMBERSHIP,
+				flowMsg: {
+					kind: "membership",
+					badgeText: "メンバー",
+					accentColor: DEFAULT_ACCENT_MEMBERSHIP,
+					runs
+				}
+			};
+		}
+		return null;
+	}
+	/**
+	* Extracts structured operations from a raw InnerTube `actions` array and optionally
+	* returns a stripped `remainingActions` array with heavy message-list actions removed
+	* so YouTube's Polymer renderer does zero work for chat rows while keeping polls/banners/input alive.
+	*/
+	function extractAndStripChatActions(actions, { stripForPolymer = true, stripTicker = true } = {}) {
+		const adds = [];
+		const replayAdds = [];
+		const deletesById = [];
+		const deletesByAuthor = [];
+		const replacements = [];
+		const remainingActions = [];
+		if (!Array.isArray(actions)) return {
+			adds,
+			replayAdds,
+			deletesById,
+			deletesByAuthor,
+			replacements,
+			remainingActions
+		};
+		function processSingleAction(action, replayOffsetMs) {
+			if (!action || typeof action !== "object") return false;
+			if (action.addChatItemAction?.item) {
+				const parsed = parseVirtualChatItem(action.addChatItemAction.item);
+				if (parsed) {
+					if (replayOffsetMs !== null) replayAdds.push({
+						offsetMs: replayOffsetMs,
+						item: parsed
+					});
+					else adds.push(parsed);
+				}
+				return true;
+			}
+			if (action.addLiveChatTickerItemAction) return Boolean(stripTicker);
+			if (action.markChatItemAsDeletedAction?.targetItemId) {
+				deletesById.push(action.markChatItemAsDeletedAction.targetItemId);
+				return true;
+			}
+			if (action.markChatItemsByAuthorAsDeletedAction?.externalChannelId) {
+				deletesByAuthor.push(action.markChatItemsByAuthorAsDeletedAction.externalChannelId);
+				return true;
+			}
+			if (action.replaceChatItemAction?.targetItemId && action.replaceChatItemAction.replacementItem) {
+				const replacement = parseVirtualChatItem(action.replaceChatItemAction.replacementItem);
+				if (replacement) replacements.push({
+					targetItemId: action.replaceChatItemAction.targetItemId,
+					item: replacement
+				});
+				return true;
+			}
+			return false;
+		}
+		let lastStrippedReplayOffsetRaw = null;
+		let lastKeptReplayOffsetMs = -1e400;
+		for (let i = 0; i < actions.length; i++) {
+			const action = actions[i];
+			if (!action || typeof action !== "object") continue;
+			if (action.replayChatItemAction && Array.isArray(action.replayChatItemAction.actions)) {
+				const rawOffsetStr = action.replayChatItemAction.videoOffsetTimeMsec;
+				const rawOffset = Number(rawOffsetStr);
+				const offsetMs = Number.isFinite(rawOffset) ? rawOffset : 0;
+				const keptSubActions = [];
+				for (let j = 0; j < action.replayChatItemAction.actions.length; j++) {
+					const sub = action.replayChatItemAction.actions[j];
+					const consumed = processSingleAction(sub, offsetMs);
+					if (!stripForPolymer || !consumed) keptSubActions.push(sub);
+				}
+				if (!stripForPolymer) remainingActions.push(action);
+				else if (keptSubActions.length > 0) {
+					if (offsetMs > lastKeptReplayOffsetMs) lastKeptReplayOffsetMs = offsetMs;
+					remainingActions.push({ replayChatItemAction: Object.assign({}, action.replayChatItemAction, { actions: keptSubActions }) });
+				} else if (rawOffsetStr !== void 0 && rawOffsetStr !== null) lastStrippedReplayOffsetRaw = String(rawOffsetStr);
+				continue;
+			}
+			const consumed = processSingleAction(action, null);
+			if (!stripForPolymer || !consumed) remainingActions.push(action);
+		}
+		if (stripForPolymer && lastStrippedReplayOffsetRaw !== null && Number(lastStrippedReplayOffsetRaw) > lastKeptReplayOffsetMs) remainingActions.push({ replayChatItemAction: {
+			videoOffsetTimeMsec: lastStrippedReplayOffsetRaw,
+			actions: []
+		} });
+		return {
+			adds,
+			replayAdds,
+			deletesById,
+			deletesByAuthor,
+			replacements,
+			remainingActions
+		};
+	}
+	// src/chat/chat-interceptor.js
+	var LIVE_CHAT_API_RE = /\/youtubei\/v1\/live_chat\/(get_live_chat|get_live_chat_replay|send_message)(?:\?|$)/i;
+	function getRequestUrl(input) {
+		if (typeof input === "string") return input;
+		if (input && typeof input.url === "string") return input.url;
+		if (input && typeof input.href === "string") return input.href;
+		return "";
+	}
+	/**
+	* Installs `ytInitialData` + `fetch` interception on `targetWin` inside `/live_chat*`.
+	* Callbacks can be attached later via `setConsumer(fn)` — early events arriving before
+	* DOM mount are buffered in order and replayed when the consumer attaches.
+	*/
+	function installLiveChatInterceptor(targetWin, { enabled = true, stripTicker = true } = {}) {
+		if (!targetWin) return {
+			setEnabled() {},
+			setStripTicker() {},
+			setConsumer() {},
+			isActive: () => false,
+			uninstall() {}
+		};
+		if (targetWin.__ytfcChatInterceptor) {
+			targetWin.__ytfcChatInterceptor.setEnabled(enabled);
+			targetWin.__ytfcChatInterceptor.setStripTicker(stripTicker);
+			return targetWin.__ytfcChatInterceptor;
+		}
+		let isEnabled = Boolean(enabled);
+		let shouldStripTicker = Boolean(stripTicker);
+		let consumer = null;
+		let bufferedPayloads = [];
+		let lastInterceptedInitial = null;
+		function emitPayload(payload) {
+			if (payload.adds.length === 0 && payload.replayAdds.length === 0 && payload.deletesById.length === 0 && payload.deletesByAuthor.length === 0 && payload.replacements.length === 0) return;
+			if (consumer) try {
+				consumer(payload);
+			} catch {}
+			else {
+				bufferedPayloads.push(payload);
+				if (bufferedPayloads.length > 20) bufferedPayloads.shift();
+			}
+		}
+		function processLiveChatContainer(container, source, isInitial) {
+			if (!container || !Array.isArray(container.actions)) return false;
+			const extracted = extractAndStripChatActions(container.actions, {
+				stripForPolymer: isEnabled,
+				stripTicker: shouldStripTicker
+			});
+			if (isEnabled || shouldStripTicker) container.actions.splice(0, container.actions.length, ...extracted.remainingActions);
+			emitPayload({
+				source,
+				isInitial,
+				adds: extracted.adds,
+				replayAdds: extracted.replayAdds,
+				deletesById: extracted.deletesById,
+				deletesByAuthor: extracted.deletesByAuthor,
+				replacements: extracted.replacements
+			});
+			return true;
+		}
+		function interceptDataObject(data, source, isInitial) {
+			if (!data || typeof data !== "object") return false;
+			let mutated = false;
+			const initialRenderer = data.contents?.liveChatRenderer;
+			if (initialRenderer && Array.isArray(initialRenderer.actions)) {
+				if (processLiveChatContainer(initialRenderer, source, isInitial)) mutated = true;
+			}
+			const cont = data.continuationContents?.liveChatContinuation;
+			if (cont && Array.isArray(cont.actions)) {
+				if (processLiveChatContainer(cont, source, isInitial)) mutated = true;
+			}
+			if (Array.isArray(data.actions)) {
+				if (processLiveChatContainer(data, source, isInitial)) mutated = true;
+			}
+			if (Array.isArray(data.onResponseReceivedActions)) {
+				if (processLiveChatContainer({ actions: data.onResponseReceivedActions }, source, isInitial)) mutated = true;
+			}
+			return mutated;
+		}
+		let storedInitialData = targetWin.ytInitialData;
+		if (storedInitialData && typeof storedInitialData === "object") {
+			lastInterceptedInitial = storedInitialData;
+			interceptDataObject(storedInitialData, "initial", true);
+		} else try {
+			Object.defineProperty(targetWin, "ytInitialData", {
+				configurable: true,
+				enumerable: true,
+				get() {
+					return storedInitialData;
+				},
+				set(val) {
+					storedInitialData = val;
+					if (val && typeof val === "object" && val !== lastInterceptedInitial) {
+						lastInterceptedInitial = val;
+						interceptDataObject(val, "initial", true);
+					}
+				}
+			});
+		} catch {}
+		const origFetch = typeof targetWin.fetch === "function" ? targetWin.fetch.bind(targetWin) : null;
+		if (origFetch) {
+			const patchedFetch = async function patchedChatFetch(input, init) {
+				const url = getRequestUrl(input);
+				const match = LIVE_CHAT_API_RE.exec(url);
+				if (!match || !isEnabled && !shouldStripTicker) return origFetch(input, init);
+				const apiKind = match[1];
+				const response = await origFetch(input, init);
+				if (!response || !response.ok) return response;
+				try {
+					const json = await response.clone().json();
+					if (!interceptDataObject(json, apiKind, false)) return response;
+					const HeadersCtor = targetWin.Headers || Headers;
+					const ResponseCtor = targetWin.Response || Response;
+					const headers = new HeadersCtor(response.headers);
+					headers.delete("content-length");
+					headers.delete("content-encoding");
+					return new ResponseCtor(JSON.stringify(json), {
+						status: response.status,
+						statusText: response.statusText,
+						headers
+					});
+				} catch {
+					return response;
+				}
+			};
+			try {
+				targetWin.fetch = patchedFetch;
+			} catch {}
+		}
+		const XhrCtor = targetWin.XMLHttpRequest;
+		const xhrProto = XhrCtor && XhrCtor.prototype;
+		let origXhrOpen = null;
+		let origXhrSend = null;
+		if (xhrProto && typeof xhrProto.open === "function" && typeof xhrProto.send === "function") {
+			origXhrOpen = xhrProto.open;
+			origXhrSend = xhrProto.send;
+			const responseTextDesc = Object.getOwnPropertyDescriptor(xhrProto, "responseText");
+			const responseDesc = Object.getOwnPropertyDescriptor(xhrProto, "response");
+			const origResponseTextGet = responseTextDesc && responseTextDesc.get;
+			const origResponseGet = responseDesc && responseDesc.get;
+			xhrProto.open = function patchedXhrOpen(method, url, ...rest) {
+				try {
+					const match = LIVE_CHAT_API_RE.exec(String(url || ""));
+					this.__ytfcApiKind = match ? match[1] : "";
+					this.__ytfcIntercepted = false;
+					this.__ytfcPatchedText = null;
+					this.__ytfcPatchedJson = null;
+				} catch {}
+				return origXhrOpen.call(this, method, url, ...rest);
+			};
+			xhrProto.send = function patchedXhrSend(...args) {
+				const apiKind = this.__ytfcApiKind;
+				if (apiKind && (isEnabled || shouldStripTicker) && (origResponseTextGet || origResponseGet)) {
+					const xhr = this;
+					const ensureIntercepted = () => {
+						if (xhr.__ytfcIntercepted || xhr.readyState !== 4) return;
+						xhr.__ytfcIntercepted = true;
+						if (xhr.status < 200 || xhr.status >= 300) return;
+						try {
+							const respType = xhr.responseType || "";
+							let json = null;
+							if (respType === "json" && origResponseGet) {
+								const rawObj = origResponseGet.call(xhr);
+								if (rawObj && typeof rawObj === "object") json = rawObj;
+							} else if ((respType === "" || respType === "text") && origResponseTextGet) {
+								const rawText = origResponseTextGet.call(xhr);
+								if (typeof rawText === "string" && rawText.length > 0) {
+									const cleaned = rawText.startsWith(")]}'") ? rawText.slice(rawText.indexOf("\n") + 1) : rawText;
+									json = JSON.parse(cleaned);
+								}
+							}
+							if (json && interceptDataObject(json, apiKind, false)) {
+								xhr.__ytfcPatchedJson = json;
+								xhr.__ytfcPatchedText = JSON.stringify(json);
+							}
+						} catch {}
+					};
+					if (origResponseTextGet) try {
+						Object.defineProperty(xhr, "responseText", {
+							configurable: true,
+							get() {
+								ensureIntercepted();
+								if (xhr.__ytfcPatchedText !== null) return xhr.__ytfcPatchedText;
+								return origResponseTextGet.call(xhr);
+							}
+						});
+					} catch {}
+					if (origResponseGet) try {
+						Object.defineProperty(xhr, "response", {
+							configurable: true,
+							get() {
+								ensureIntercepted();
+								if (xhr.responseType === "json" && xhr.__ytfcPatchedJson !== null) return xhr.__ytfcPatchedJson;
+								if ((!xhr.responseType || xhr.responseType === "text") && xhr.__ytfcPatchedText !== null) return xhr.__ytfcPatchedText;
+								return origResponseGet.call(xhr);
+							}
+						});
+					} catch {}
+					if (typeof xhr.addEventListener === "function") xhr.addEventListener("load", ensureIntercepted, { once: true });
+				}
+				return origXhrSend.apply(this, args);
+			};
+		}
+		const controller = {
+			setEnabled(next) {
+				isEnabled = Boolean(next);
+			},
+			setStripTicker(next) {
+				shouldStripTicker = Boolean(next);
+			},
+			setConsumer(fn) {
+				consumer = typeof fn === "function" ? fn : null;
+				if (consumer && targetWin.ytInitialData && typeof targetWin.ytInitialData === "object" && targetWin.ytInitialData !== lastInterceptedInitial) {
+					lastInterceptedInitial = targetWin.ytInitialData;
+					interceptDataObject(targetWin.ytInitialData, "initial", true);
+				}
+				if (consumer && bufferedPayloads.length > 0) {
+					const queued = bufferedPayloads;
+					bufferedPayloads = [];
+					for (let i = 0; i < queued.length; i++) try {
+						consumer(queued[i]);
+					} catch {}
+				}
+			},
+			isActive() {
+				return isEnabled && Boolean(origFetch || origXhrOpen);
+			},
+			uninstall() {
+				consumer = null;
+				bufferedPayloads = [];
+				if (origFetch) try {
+					targetWin.fetch = origFetch;
+				} catch {}
+				if (xhrProto && origXhrOpen && origXhrSend) try {
+					xhrProto.open = origXhrOpen;
+					xhrProto.send = origXhrSend;
+				} catch {}
+				try {
+					delete targetWin.__ytfcChatInterceptor;
+				} catch {}
+			}
+		};
+		try {
+			targetWin.__ytfcChatInterceptor = controller;
+		} catch {}
+		return controller;
+	}
+	// src/optimizer/cpu-tamer.js
+	var BG_MIN_INTERVAL_MS = 1e3;
+	var BG_MIN_TIMEOUT_MS = 250;
+	var VISIBLE_MIN_INTERVAL_MS = 32;
+	var RAF_SAFETY_FALLBACK_MS = 120;
+	var COALESCE_WINDOW_MS = 8;
+	function invokeTimerCallback(targetWin, fn, args) {
+		if (typeof fn === "function") {
+			fn.apply(targetWin, args);
+			return;
+		}
+		if (typeof fn === "string" && typeof targetWin.eval === "function") targetWin.eval(fn);
+	}
+	/**
+	* Installs coalesced rAF timer scheduling on `targetWin`.
+	* Returns a controller `{ setEnabled, getStats, uninstall }`.
+	*/
+	function installCpuTamer(targetWin, { enabled = true } = {}) {
+		if (!targetWin || typeof targetWin.setTimeout !== "function") return {
+			setEnabled() {},
+			getStats: () => ({
+				activeTimers: 0,
+				flushes: 0
+			}),
+			uninstall() {}
+		};
+		if (targetWin.__ytfcCpuTamerController) {
+			targetWin.__ytfcCpuTamerController.setEnabled(enabled);
+			return targetWin.__ytfcCpuTamerController;
+		}
+		const origSetTimeout = targetWin.setTimeout.bind(targetWin);
+		const origClearTimeout = targetWin.clearTimeout.bind(targetWin);
+		const origSetInterval = targetWin.setInterval.bind(targetWin);
+		const origClearInterval = targetWin.clearInterval.bind(targetWin);
+		const origRAF = typeof targetWin.requestAnimationFrame === "function" ? targetWin.requestAnimationFrame.bind(targetWin) : (cb) => origSetTimeout(() => cb(nowMs()), 16);
+		const origCancelRAF = typeof targetWin.cancelAnimationFrame === "function" ? targetWin.cancelAnimationFrame.bind(targetWin) : (id) => origClearTimeout(id);
+		const perf = targetWin.performance;
+		const nowMs = () => perf && typeof perf.now === "function" ? perf.now() : Date.now();
+		const isHidden = () => Boolean(targetWin.document && targetWin.document.hidden);
+		let isEnabled = Boolean(enabled);
+		let nextSyntheticId = 1e6;
+		const tasks = /* @__PURE__ */ new Map();
+		let wakeTimerId = null;
+		let wakeTargetAt = 1e400;
+		let rafPendingId = 0;
+		let rafFallbackId = null;
+		let flushCount = 0;
+		function clearWakeSchedule() {
+			if (wakeTimerId !== null) {
+				origClearTimeout(wakeTimerId);
+				wakeTimerId = null;
+				wakeTargetAt = 1e400;
+			}
+		}
+		function clearRafSchedule() {
+			if (rafPendingId) {
+				origCancelRAF(rafPendingId);
+				rafPendingId = 0;
+			}
+			if (rafFallbackId !== null) {
+				origClearTimeout(rafFallbackId);
+				rafFallbackId = null;
+			}
+		}
+		function schedulePump() {
+			if (tasks.size === 0) {
+				clearWakeSchedule();
+				clearRafSchedule();
+				return;
+			}
+			let earliest = 1e400;
+			for (const task of tasks.values()) if (task.dueAt < earliest) earliest = task.dueAt;
+			const now = nowMs();
+			const waitMs = Math.max(0, earliest - now);
+			if (waitMs <= COALESCE_WINDOW_MS) {
+				clearWakeSchedule();
+				scheduleFrameFlush();
+				return;
+			}
+			if (wakeTimerId === null || earliest + 2 < wakeTargetAt) {
+				clearWakeSchedule();
+				wakeTargetAt = earliest;
+				wakeTimerId = origSetTimeout(() => {
+					wakeTimerId = null;
+					wakeTargetAt = 1e400;
+					scheduleFrameFlush();
+				}, waitMs);
+			}
+		}
+		function scheduleFrameFlush() {
+			if (tasks.size === 0) return;
+			if (isHidden()) {
+				if (rafPendingId || rafFallbackId !== null) return;
+				rafFallbackId = origSetTimeout(() => {
+					rafFallbackId = null;
+					flushDueTasks();
+				}, 0);
+				return;
+			}
+			if (rafPendingId) return;
+			rafPendingId = origRAF(() => {
+				rafPendingId = 0;
+				if (rafFallbackId !== null) {
+					origClearTimeout(rafFallbackId);
+					rafFallbackId = null;
+				}
+				flushDueTasks();
+			});
+			if (rafFallbackId === null) rafFallbackId = origSetTimeout(() => {
+				rafFallbackId = null;
+				if (rafPendingId) {
+					origCancelRAF(rafPendingId);
+					rafPendingId = 0;
+				}
+				flushDueTasks();
+			}, RAF_SAFETY_FALLBACK_MS);
+		}
+		function flushDueTasks() {
+			if (tasks.size === 0) return;
+			flushCount++;
+			const now = nowMs();
+			const hidden = isHidden();
+			const dueList = [];
+			for (const task of tasks.values()) if (task.dueAt <= now + COALESCE_WINDOW_MS) dueList.push(task);
+			for (let i = 0; i < dueList.length; i++) {
+				const task = dueList[i];
+				if (!tasks.has(task.id)) continue;
+				if (task.isInterval) task.dueAt = now + (hidden ? Math.max(task.interval, BG_MIN_INTERVAL_MS) : Math.max(task.interval, VISIBLE_MIN_INTERVAL_MS));
+				else tasks.delete(task.id);
+				try {
+					invokeTimerCallback(targetWin, task.fn, task.args);
+				} catch (err) {
+					origSetTimeout(() => {
+						throw err;
+					}, 0);
+				}
+			}
+			schedulePump();
+		}
+		function normalizeDelay(delay) {
+			const n = Number(delay);
+			return Number.isFinite(n) && n > 0 ? n : 0;
+		}
+		function patchedSetTimeout(fn, delay = 0, ...args) {
+			if (!isEnabled) return origSetTimeout(fn, delay, ...args);
+			const rawDelay = normalizeDelay(delay);
+			const hidden = isHidden();
+			if (rawDelay === 0 && !hidden) return origSetTimeout(fn, 0, ...args);
+			const effectiveDelay = hidden && rawDelay > 0 ? Math.max(rawDelay, BG_MIN_TIMEOUT_MS) : rawDelay;
+			const id = ++nextSyntheticId;
+			tasks.set(id, {
+				id,
+				fn,
+				args,
+				interval: 0,
+				dueAt: nowMs() + effectiveDelay,
+				isInterval: false
+			});
+			schedulePump();
+			return id;
+		}
+		function patchedSetInterval(fn, delay = 0, ...args) {
+			if (!isEnabled) return origSetInterval(fn, delay, ...args);
+			const rawDelay = normalizeDelay(delay);
+			const effectiveDelay = isHidden() ? Math.max(rawDelay, BG_MIN_INTERVAL_MS) : Math.max(rawDelay, VISIBLE_MIN_INTERVAL_MS);
+			const id = ++nextSyntheticId;
+			tasks.set(id, {
+				id,
+				fn,
+				args,
+				interval: rawDelay,
+				dueAt: nowMs() + effectiveDelay,
+				isInterval: true
+			});
+			schedulePump();
+			return id;
+		}
+		function patchedClearTimer(id) {
+			if (tasks.delete(id)) {
+				if (tasks.size === 0) {
+					clearWakeSchedule();
+					clearRafSchedule();
+				}
+				return;
+			}
+			origClearTimeout(id);
+			origClearInterval(id);
+		}
+		const onVisibilityChange = () => {
+			if (tasks.size === 0) return;
+			if (!isHidden()) {
+				clearRafSchedule();
+				clearWakeSchedule();
+				const now = nowMs();
+				for (const task of tasks.values()) if (task.isInterval && task.dueAt > now + Math.max(task.interval, VISIBLE_MIN_INTERVAL_MS)) task.dueAt = now + Math.max(task.interval, VISIBLE_MIN_INTERVAL_MS);
+				schedulePump();
+			} else {
+				clearRafSchedule();
+				schedulePump();
+			}
+		};
+		if (targetWin.document && typeof targetWin.document.addEventListener === "function") targetWin.document.addEventListener("visibilitychange", onVisibilityChange, { passive: true });
+		try {
+			targetWin.setTimeout = patchedSetTimeout;
+			targetWin.clearTimeout = patchedClearTimer;
+			targetWin.setInterval = patchedSetInterval;
+			targetWin.clearInterval = patchedClearTimer;
+		} catch {}
+		const controller = {
+			setEnabled(next) {
+				isEnabled = Boolean(next);
+				if (!isEnabled && tasks.size > 0) schedulePump();
+			},
+			getStats() {
+				return {
+					enabled: isEnabled,
+					activeTimers: tasks.size,
+					flushes: flushCount
+				};
+			},
+			uninstall() {
+				clearWakeSchedule();
+				clearRafSchedule();
+				tasks.clear();
+				if (targetWin.document && typeof targetWin.document.removeEventListener === "function") targetWin.document.removeEventListener("visibilitychange", onVisibilityChange);
+				try {
+					targetWin.setTimeout = origSetTimeout;
+					targetWin.clearTimeout = origClearTimeout;
+					targetWin.setInterval = origSetInterval;
+					targetWin.clearInterval = origClearInterval;
+					delete targetWin.__ytfcCpuTamerController;
+				} catch {}
+			}
+		};
+		try {
+			targetWin.__ytfcCpuTamerController = controller;
+		} catch {}
+		return controller;
+	}
+	// src/styles/render-lite.css?raw
+	var render_lite_default = "/* ---------------------------------------------------------------------------\n * Render & Memory Lightweighting Styles (scoped to html.ytfc-render-lite)\n * Follows Modern Web Guidance: content-visibility + contain-intrinsic-size\n * with @supports fallbacks, never applied to above-the-fold player elements.\n * --------------------------------------------------------------------------- */\n\n/* 1. Disable Ambient Mode / Cinematics GPU canvas completely */\nhtml.ytfc-render-lite #cinematics,\nhtml.ytfc-render-lite #cinematics-container,\nhtml.ytfc-render-lite canvas.ytp-cinematics-canvas {\n  display: none !important;\n  visibility: hidden !important;\n  pointer-events: none !important;\n}\n@supports (content-visibility: hidden) {\n  html.ytfc-render-lite #cinematics,\n  html.ytfc-render-lite #cinematics-container {\n    content-visibility: hidden !important;\n  }\n}\n\n/* 2. Stop live viewer/like rolling-number animation churn */\nhtml.ytfc-render-lite yt-animated-rolling-number,\nhtml.ytfc-render-lite yt-animated-rolling-number *,\nhtml.ytfc-render-lite yt-animated-rolling-character,\nhtml.ytfc-render-lite yt-animated-rolling-character * {\n  animation: none !important;\n  transition: none !important;\n  will-change: auto !important;\n}\n\n/* 3. Defer rendering & isolate layout for below-the-fold heavy sections */\nhtml.ytfc-render-lite #comments ytd-comment-thread-renderer,\nhtml.ytfc-render-lite #related ytd-compact-video-renderer,\nhtml.ytfc-render-lite #related yt-lockup-view-model,\nhtml.ytfc-render-lite ytd-rich-grid-renderer ytd-rich-item-renderer {\n  content-visibility: auto;\n  contain-intrinsic-size: auto none auto 110px;\n}\n\nhtml.ytfc-render-lite ytd-comments#comments {\n  content-visibility: auto;\n  contain-intrinsic-size: auto none auto 600px;\n}\n\n@supports not (content-visibility: auto) {\n  html.ytfc-render-lite #comments ytd-comment-thread-renderer,\n  html.ytfc-render-lite #related ytd-compact-video-renderer,\n  html.ytfc-render-lite #related yt-lockup-view-model,\n  html.ytfc-render-lite ytd-rich-grid-renderer ytd-rich-item-renderer,\n  html.ytfc-render-lite ytd-comments#comments {\n    contain: layout style paint;\n  }\n}\n\n/* 4. Reduce GPU layer / repaint waste in Live Chat chrome & fallback native list */\nhtml.ytfc-hide-ticker yt-live-chat-ticker-renderer {\n  display: none !important;\n}\n@supports (content-visibility: hidden) {\n  html.ytfc-hide-ticker yt-live-chat-ticker-renderer {\n    content-visibility: hidden !important;\n  }\n}\n\nhtml.ytfc-render-lite yt-live-chat-ticker-renderer yt-live-chat-ticker-paid-message-item-renderer,\nhtml.ytfc-render-lite yt-live-chat-ticker-renderer yt-live-chat-ticker-sponsor-item-renderer {\n  contain: layout style paint;\n  will-change: auto !important;\n}\n\nhtml.ytfc-render-lite yt-live-chat-item-list-renderer #items > * {\n  contain: layout style;\n  will-change: auto !important;\n}\n\nhtml.ytfc-render-lite yt-live-chat-renderer #action-panel,\nhtml.ytfc-render-lite yt-live-chat-renderer #panel-pages {\n  contain: layout style;\n}\n\n/* 5. Remove expensive animated thumbnail hover preview overlays & skeleton shimmers */\nhtml.ytfc-render-lite ytd-moving-thumbnail-renderer,\nhtml.ytfc-render-lite .ytp-ce-element-shadow {\n  display: none !important;\n}\n\nhtml.ytfc-render-lite .yt-spec-touch-feedback-shape__fill,\nhtml.ytfc-render-lite tp-yt-paper-ripple {\n  transition: none !important;\n  animation: none !important;\n}\n\n/* 6. Background Tab Super-Saver: freeze all non-essential CSS animations while hidden */\nhtml.ytfc-render-lite.ytfc-tab-hidden *,\nhtml.ytfc-render-lite.ytfc-tab-hidden *::before,\nhtml.ytfc-render-lite.ytfc-tab-hidden *::after {\n  animation-play-state: paused !important;\n  transition: none !important;\n}\n";
+	// src/optimizer/engine-tamer.js
+	var RENDER_LITE_STYLE_ID = "ytfc-render-lite-styles";
+	var RENDER_LITE_CLASS = "ytfc-render-lite";
+	var HIDE_TICKER_CLASS = "ytfc-hide-ticker";
+	var TAB_HIDDEN_CLASS = "ytfc-tab-hidden";
+	var MEMORY_SWEEP_INTERVAL_MS = 15e3;
+	var MAX_TICKER_ITEMS = 12;
+	function isCinematicsCanvas(canvas) {
+		if (!canvas || typeof canvas !== "object") return false;
+		try {
+			if (canvas.classList && canvas.classList.contains("ytp-cinematics-canvas")) return true;
+			if (typeof canvas.closest === "function" && canvas.closest("#cinematics, #cinematics-container")) return true;
+		} catch {}
+		return false;
+	}
+	/**
+	* Installs lightweight rendering CSS, Ambient Mode canvas draw short-circuiting,
+	* background animation suspension, and periodic safe DOM/media memory hygiene.
+	*/
+	function installRenderLiteOptimizer(targetWin, { enabled = true, disableTicker = true } = {}) {
+		if (!targetWin || !targetWin.document) return {
+			setEnabled() {},
+			setDisableTicker() {},
+			runMemorySweep() {},
+			getStats: () => ({
+				enabled: false,
+				skippedCanvasDraws: 0
+			}),
+			uninstall() {}
+		};
+		if (targetWin.__ytfcRenderLiteController) {
+			targetWin.__ytfcRenderLiteController.setEnabled(enabled);
+			targetWin.__ytfcRenderLiteController.setDisableTicker(disableTicker);
+			return targetWin.__ytfcRenderLiteController;
+		}
+		const doc = targetWin.document;
+		let isEnabled = Boolean(enabled);
+		let isTickerDisabled = Boolean(disableTicker);
+		let skippedCanvasDraws = 0;
+		let sweepTimerId = null;
+		function ensureStyleInjected() {
+			if (!doc.documentElement) return;
+			if (doc.getElementById(RENDER_LITE_STYLE_ID)) return;
+			try {
+				const styleEl = doc.createElement("style");
+				styleEl.id = RENDER_LITE_STYLE_ID;
+				styleEl.textContent = render_lite_default;
+				(doc.head || doc.documentElement).appendChild(styleEl);
+			} catch {}
+		}
+		function syncRootClasses() {
+			const root = doc.documentElement;
+			if (!root) return;
+			root.classList.toggle(RENDER_LITE_CLASS, isEnabled);
+			root.classList.toggle(HIDE_TICKER_CLASS, isTickerDisabled);
+			root.classList.toggle(TAB_HIDDEN_CLASS, isEnabled && Boolean(doc.hidden));
+		}
+		function clearNativeTickerItems() {
+			if (!isTickerDisabled || !doc.body) return;
+			try {
+				const tickerItems = doc.querySelector("yt-live-chat-ticker-renderer #items");
+				if (tickerItems && tickerItems.children.length > 0) tickerItems.textContent = "";
+			} catch {}
+		}
+		let origDrawImage = null;
+		const ctx2dProto = targetWin.CanvasRenderingContext2D && targetWin.CanvasRenderingContext2D.prototype;
+		if (ctx2dProto && typeof ctx2dProto.drawImage === "function") {
+			origDrawImage = ctx2dProto.drawImage;
+			try {
+				ctx2dProto.drawImage = function patchedDrawImage(...args) {
+					if (isEnabled && this && isCinematicsCanvas(this.canvas)) {
+						skippedCanvasDraws++;
+						return;
+					}
+					return origDrawImage.apply(this, args);
+				};
+			} catch {
+				origDrawImage = null;
+			}
+		}
+		function runMemorySweep() {
+			if (!isEnabled || !doc.body) return;
+			try {
+				const imgs = doc.querySelectorAll("#related img:not([decoding=\"async\"]), #comments img:not([decoding=\"async\"]), ytd-thumbnail img:not([decoding=\"async\"])");
+				for (let i = 0; i < imgs.length; i++) {
+					const img = imgs[i];
+					img.decoding = "async";
+					if (!img.getAttribute("loading")) img.setAttribute("loading", "lazy");
+				}
+				const tickerItems = doc.querySelector("yt-live-chat-ticker-renderer #items");
+				if (tickerItems) {
+					if (isTickerDisabled) {
+						if (tickerItems.children.length > 0) tickerItems.textContent = "";
+					} else if (tickerItems.children.length > MAX_TICKER_ITEMS) while (tickerItems.children.length > MAX_TICKER_ITEMS) tickerItems.lastElementChild?.remove();
+				}
+			} catch {}
+		}
+		function releasePreviewVideos() {
+			if (!isEnabled || !doc.body) return;
+			try {
+				const previews = doc.querySelectorAll("ytd-video-preview video");
+				for (let i = 0; i < previews.length; i++) {
+					const v = previews[i];
+					if (!v.paused) v.pause();
+					v.removeAttribute("src");
+					v.load();
+				}
+			} catch {}
+		}
+		const onVisibilityChange = () => {
+			syncRootClasses();
+			if (isEnabled && doc.hidden) releasePreviewVideos();
+		};
+		const onDomReady = () => {
+			ensureStyleInjected();
+			syncRootClasses();
+			runMemorySweep();
+		};
+		const onNavigateFinish = () => {
+			if (!isEnabled) return;
+			releasePreviewVideos();
+			runMemorySweep();
+		};
+		if (doc.documentElement) {
+			ensureStyleInjected();
+			syncRootClasses();
+		}
+		if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", onDomReady, { once: true });
+		doc.addEventListener("visibilitychange", onVisibilityChange, { passive: true });
+		if (typeof targetWin.addEventListener === "function") targetWin.addEventListener("yt-navigate-finish", onNavigateFinish, { passive: true });
+		function syncSweepTimer() {
+			if (isEnabled && sweepTimerId === null) sweepTimerId = nativeSetInterval(() => {
+				if (!doc.hidden) runMemorySweep();
+			}, MEMORY_SWEEP_INTERVAL_MS);
+			else if (!isEnabled && sweepTimerId !== null) {
+				nativeClearInterval(sweepTimerId);
+				sweepTimerId = null;
+			}
+		}
+		syncSweepTimer();
+		const controller = {
+			setEnabled(next) {
+				isEnabled = Boolean(next);
+				ensureStyleInjected();
+				syncRootClasses();
+				syncSweepTimer();
+				if (isEnabled) runMemorySweep();
+			},
+			setDisableTicker(next) {
+				isTickerDisabled = Boolean(next);
+				ensureStyleInjected();
+				syncRootClasses();
+				if (isTickerDisabled) clearNativeTickerItems();
+			},
+			runMemorySweep,
+			getStats() {
+				return {
+					enabled: isEnabled,
+					skippedCanvasDraws
+				};
+			},
+			uninstall() {
+				if (sweepTimerId !== null) {
+					nativeClearInterval(sweepTimerId);
+					sweepTimerId = null;
+				}
+				doc.removeEventListener("visibilitychange", onVisibilityChange);
+				if (typeof targetWin.removeEventListener === "function") targetWin.removeEventListener("yt-navigate-finish", onNavigateFinish);
+				if (ctx2dProto && origDrawImage) try {
+					ctx2dProto.drawImage = origDrawImage;
+				} catch {}
+				const root = doc.documentElement;
+				if (root) root.classList.remove(RENDER_LITE_CLASS, HIDE_TICKER_CLASS, TAB_HIDDEN_CLASS);
+				doc.getElementById(RENDER_LITE_STYLE_ID)?.remove();
+				try {
+					delete targetWin.__ytfcRenderLiteController;
+				} catch {}
+			}
+		};
+		try {
+			targetWin.__ytfcRenderLiteController = controller;
+		} catch {}
+		return controller;
+	}
+	// src/optimizer/resource-locks.js
+	var IDB_IDLE_CLOSE_DELAY_MS = 4e3;
+	var IDB_RECENT_TX_GRACE_MS = 2500;
+	/**
+	* Installs Web Locks bypass & idle IndexedDB handle auto-closing on `targetWin`.
+	* Returns a controller `{ setEnabled, releaseIdleDatabases, getStats, uninstall }`.
+	*/
+	function installResourceLocksUnholder(targetWin, { enabled = true } = {}) {
+		if (!targetWin) return {
+			setEnabled() {},
+			releaseIdleDatabases() {},
+			getStats: () => ({
+				enabled: false,
+				trackedDbs: 0,
+				releasedLocks: 0,
+				closedDbs: 0
+			}),
+			uninstall() {}
+		};
+		if (targetWin.__ytfcResourceLocksController) {
+			targetWin.__ytfcResourceLocksController.setEnabled(enabled);
+			return targetWin.__ytfcResourceLocksController;
+		}
+		const origSetTimeout = targetWin.setTimeout.bind(targetWin);
+		const origClearTimeout = targetWin.clearTimeout.bind(targetWin);
+		let isEnabled = Boolean(enabled);
+		let releasedLocksCount = 0;
+		let closedDbsCount = 0;
+		let hideCloseTimerId = null;
+		let origLocksRequest = null;
+		let origLocksQuery = null;
+		const locksObj = targetWin.navigator && targetWin.navigator.locks;
+		if (locksObj && typeof locksObj.request === "function") {
+			origLocksRequest = locksObj.request.bind(locksObj);
+			if (typeof locksObj.query === "function") origLocksQuery = locksObj.query.bind(locksObj);
+			const patchedRequest = function request(name, optionsOrCallback, maybeCallback) {
+				if (!isEnabled) return origLocksRequest(name, optionsOrCallback, maybeCallback);
+				let options = {};
+				let callback = null;
+				if (typeof optionsOrCallback === "function") callback = optionsOrCallback;
+				else {
+					options = optionsOrCallback && typeof optionsOrCallback === "object" ? optionsOrCallback : {};
+					callback = maybeCallback;
+				}
+				if (typeof callback !== "function") return origLocksRequest(name, optionsOrCallback, maybeCallback);
+				if (options.signal && options.signal.aborted) {
+					const abortErr = options.signal.reason || /* @__PURE__ */ new Error("The lock request is aborted.");
+					return Promise.reject(abortErr);
+				}
+				releasedLocksCount++;
+				const syntheticLock = Object.freeze({
+					name: String(name),
+					mode: options.mode === "shared" ? "shared" : "exclusive"
+				});
+				return Promise.resolve().then(() => callback(syntheticLock));
+			};
+			const patchedQuery = function query() {
+				if (!isEnabled && origLocksQuery) return origLocksQuery();
+				return Promise.resolve({
+					held: [],
+					pending: []
+				});
+			};
+			try {
+				Object.defineProperty(locksObj, "request", {
+					value: patchedRequest,
+					configurable: true,
+					writable: true
+				});
+				if (origLocksQuery) Object.defineProperty(locksObj, "query", {
+					value: patchedQuery,
+					configurable: true,
+					writable: true
+				});
+			} catch {
+				try {
+					locksObj.request = patchedRequest;
+					if (origLocksQuery) locksObj.query = patchedQuery;
+				} catch {}
+			}
+		}
+		const hasWeakRef = typeof WeakRef === "function";
+		const trackedDbs = /* @__PURE__ */ new Set();
+		const idbObj = targetWin.indexedDB;
+		let origIdbOpen = null;
+		function trackDatabase(db) {
+			if (!db || typeof db.close !== "function" || db.__ytfcTracked) return;
+			const entry = {
+				ref: hasWeakRef ? new WeakRef(db) : db,
+				lastActivityAt: Date.now(),
+				closed: false
+			};
+			trackedDbs.add(entry);
+			try {
+				db.__ytfcTracked = true;
+			} catch {}
+			if (typeof db.transaction === "function") {
+				const origTx = db.transaction.bind(db);
+				try {
+					db.transaction = function patchedTransaction(...args) {
+						entry.lastActivityAt = Date.now();
+						return origTx(...args);
+					};
+				} catch {}
+			}
+			if (typeof db.addEventListener === "function") db.addEventListener("close", () => {
+				entry.closed = true;
+				trackedDbs.delete(entry);
+			}, { once: true });
+		}
+		if (idbObj && typeof idbObj.open === "function") {
+			origIdbOpen = idbObj.open.bind(idbObj);
+			const patchedOpen = function open(...args) {
+				const req = origIdbOpen(...args);
+				if (req && typeof req.addEventListener === "function") req.addEventListener("success", () => {
+					if (req.result) trackDatabase(req.result);
+				}, { once: true });
+				return req;
+			};
+			try {
+				Object.defineProperty(idbObj, "open", {
+					value: patchedOpen,
+					configurable: true,
+					writable: true
+				});
+			} catch {
+				try {
+					idbObj.open = patchedOpen;
+				} catch {}
+			}
+		}
+		function releaseIdleDatabases(force = false) {
+			if (!isEnabled) return 0;
+			const now = Date.now();
+			let closedNow = 0;
+			for (const entry of Array.from(trackedDbs)) {
+				const db = hasWeakRef ? entry.ref.deref() : entry.ref;
+				if (!db || entry.closed) {
+					trackedDbs.delete(entry);
+					continue;
+				}
+				if (!force && now - entry.lastActivityAt < IDB_RECENT_TX_GRACE_MS) continue;
+				try {
+					db.close();
+					entry.closed = true;
+					trackedDbs.delete(entry);
+					closedDbsCount++;
+					closedNow++;
+				} catch {
+					trackedDbs.delete(entry);
+				}
+			}
+			return closedNow;
+		}
+		function clearHideTimer() {
+			if (hideCloseTimerId !== null) {
+				origClearTimeout(hideCloseTimerId);
+				hideCloseTimerId = null;
+			}
+		}
+		const onVisibilityChange = () => {
+			clearHideTimer();
+			if (!isEnabled) return;
+			if (targetWin.document && targetWin.document.hidden) hideCloseTimerId = origSetTimeout(() => {
+				hideCloseTimerId = null;
+				if (targetWin.document && targetWin.document.hidden) releaseIdleDatabases(false);
+			}, IDB_IDLE_CLOSE_DELAY_MS);
+		};
+		const onPageHideOrFreeze = () => {
+			clearHideTimer();
+			releaseIdleDatabases(true);
+		};
+		if (targetWin.document && typeof targetWin.document.addEventListener === "function") {
+			targetWin.document.addEventListener("visibilitychange", onVisibilityChange, { passive: true });
+			targetWin.document.addEventListener("freeze", onPageHideOrFreeze, { passive: true });
+		}
+		if (typeof targetWin.addEventListener === "function") targetWin.addEventListener("pagehide", onPageHideOrFreeze, { passive: true });
+		const controller = {
+			setEnabled(next) {
+				isEnabled = Boolean(next);
+				if (!isEnabled) clearHideTimer();
+			},
+			releaseIdleDatabases,
+			getStats() {
+				return {
+					enabled: isEnabled,
+					trackedDbs: trackedDbs.size,
+					releasedLocks: releasedLocksCount,
+					closedDbs: closedDbsCount
+				};
+			},
+			uninstall() {
+				clearHideTimer();
+				if (targetWin.document && typeof targetWin.document.removeEventListener === "function") {
+					targetWin.document.removeEventListener("visibilitychange", onVisibilityChange);
+					targetWin.document.removeEventListener("freeze", onPageHideOrFreeze);
+				}
+				if (typeof targetWin.removeEventListener === "function") targetWin.removeEventListener("pagehide", onPageHideOrFreeze);
+				if (locksObj && origLocksRequest) try {
+					locksObj.request = origLocksRequest;
+					if (origLocksQuery) locksObj.query = origLocksQuery;
+				} catch {}
+				if (idbObj && origIdbOpen) try {
+					idbObj.open = origIdbOpen;
+				} catch {}
+				try {
+					delete targetWin.__ytfcResourceLocksController;
+				} catch {}
+			}
+		};
+		try {
+			targetWin.__ytfcResourceLocksController = controller;
+		} catch {}
+		return controller;
+	}
+	// src/optimizer/bootstrap.js
+	function initOptimizers() {
+		const pageWin = getPageWindow();
+		const initialSettings = loadSettings();
+		const isLiveChatFrame = window.location.pathname.startsWith("/live_chat");
+		const cpuTamer = installCpuTamer(pageWin, { enabled: initialSettings.optCpuTamer });
+		const resourceLocks = installResourceLocksUnholder(pageWin, { enabled: initialSettings.optResourceLocks });
+		const renderLite = installRenderLiteOptimizer(pageWin, {
+			enabled: initialSettings.optRenderLite,
+			disableTicker: initialSettings.optDisableTicker
+		});
+		const chatInterceptor = isLiveChatFrame ? installLiveChatInterceptor(pageWin, {
+			enabled: initialSettings.optVirtualChat,
+			stripTicker: initialSettings.optDisableTicker
+		}) : null;
+		function applySettings(nextRaw) {
+			const s = sanitizeSettings(nextRaw);
+			cpuTamer.setEnabled(s.optCpuTamer);
+			resourceLocks.setEnabled(s.optResourceLocks);
+			renderLite.setEnabled(s.optRenderLite);
+			renderLite.setDisableTicker(s.optDisableTicker);
+			if (chatInterceptor) chatInterceptor.setStripTicker(s.optDisableTicker);
+		}
+		if (typeof GM_addValueChangeListener === "function") GM_addValueChangeListener(STORAGE_KEY, (_name, _oldVal, newVal) => {
+			applySettings(newVal);
+		});
+		return {
+			initialSettings,
+			cpuTamer,
+			resourceLocks,
+			renderLite,
+			chatInterceptor,
+			applySettings
+		};
 	}
 	// src/embed/embed-chat-client.js
 	function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActive, onMessages }) {
@@ -1906,39 +4297,38 @@
   opacity: var(--ytfc-custom-emoji-opacity);
 }
 .ytfc-comment img.ytfc-sticker {
-  height: 1.75em;
+  height: 1.35em;
   width: auto;
   vertical-align: middle;
   object-fit: contain;
   display: inline-block;
 }
 
-/* Super Chat / Super Sticker / Membership Pill Styling */
+/* Super Chat / Super Sticker / Membership Pill Styling (compact & shadow-free for low CPU/GPU cost) */
 .ytfc-comment.ytfc-superchat,
 .ytfc-comment.ytfc-supersticker,
 .ytfc-comment.ytfc-membership {
-  padding: 0.1em 0.48em;
-  border-radius: 0.36em;
-  border: 2px solid
+  padding: 0.04em 0.34em;
+  border-radius: 0.28em;
+  border: 1.5px solid
     color-mix(in srgb, var(--ytfc-accent, #1e88e5) calc(var(--ytfc-opacity) * 100%), transparent);
-  background-color: rgba(24, 24, 24, 0.86);
+  background-color: rgba(24, 24, 24, 0.84);
   background-color: color-mix(
     in srgb,
-    color-mix(in srgb, var(--ytfc-accent, #1e88e5) 72%, rgba(0, 0, 0, 0.85))
+    color-mix(in srgb, var(--ytfc-accent, #1e88e5) 70%, rgba(0, 0, 0, 0.85))
       calc(var(--ytfc-opacity) * 100%),
     transparent
   );
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.38);
   color: #ffffff;
 }
 .ytfc-badge-pill {
   display: inline-flex;
   align-items: center;
-  padding: 0.04em 0.36em;
-  margin-right: 0.12em;
-  border-radius: 0.24em;
+  padding: 0.02em 0.3em;
+  margin-right: 0.1em;
+  border-radius: 0.22em;
   background: rgba(0, 0, 0, 0.34);
-  font-size: 0.84em;
+  font-size: 0.8em;
   font-weight: 800;
   letter-spacing: 0.01em;
 }
@@ -2154,6 +4544,9 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
   width: 24px;
   height: 24px;
 }
+.ytfc-menu-item .ytp-menuitem-label {
+  white-space: nowrap;
+}
 
 /* Custom Settings Sub-Panel inside YouTube Gear Menu */
 .ytp-settings-menu.ytfc-custom-open {
@@ -2181,6 +4574,69 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 .ytfc-settings-panel[hidden] {
   display: none !important;
 }
+/* Settings Panel Top Tabs */
+.ytfc-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  flex-shrink: 0;
+}
+.ytfc-tab-btn {
+  border: none;
+  background: transparent;
+  color: #bbb;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 5px 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+.ytfc-tab-btn[aria-selected='true'] {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font-weight: 600;
+}
+.ytfc-tab-btn:hover:not([aria-selected='true']) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+.ytfc-tab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.ytfc-tab-pane[hidden] {
+  display: none !important;
+}
+.ytfc-opt-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.ytfc-opt-desc {
+  font-size: 10.5px;
+  line-height: 1.38;
+  color: rgba(255, 255, 255, 0.62);
+}
+.ytfc-opt-note {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: #80deea;
+  background: rgba(128, 222, 234, 0.1);
+  border: 1px solid rgba(128, 222, 234, 0.22);
+  border-radius: 5px;
+  padding: 6px 8px;
+}
+
 .ytfc-panel-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -2394,6 +4850,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
   .ytfc-switch::after,
   .ytfc-swatch,
   .ytfc-seg-btn,
+  .ytfc-tab-btn,
   .ytfc-btn {
     transition: none;
   }
@@ -2472,7 +4929,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			stickerImg.src = msg.stickerUrl;
 			stickerImg.alt = msg.amount || "Super Sticker";
 			stickerImg.decoding = "async";
-			const stH = Math.round(fontPx * 1.75);
+			const stH = Math.round(fontPx * 1.35);
 			stickerImg.height = stH;
 			stickerImg.width = Math.round(stH * (entry && entry.status === "ready" ? entry.aspectRatio : 1));
 			node.appendChild(stickerImg);
@@ -3109,16 +5566,26 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			if (mainPanel.querySelector(".ytp-panel-header")) return;
 			if (window.getComputedStyle(mainPanel).display === "none") return;
 			const popupContent = menu.querySelector(".ytp-popup-content");
-			const neededH = panelMenu.scrollHeight + 16;
+			let itemsTotalH = 0;
+			const children = panelMenu.children;
+			for (let i = 0; i < children.length; i++) {
+				const child = children[i];
+				if (child.hidden || child.style.display === "none") continue;
+				itemsTotalH += child.offsetHeight;
+			}
+			if (itemsTotalH <= 0) return;
+			const panelMenuStyle = window.getComputedStyle(panelMenu);
+			const padV = (parseFloat(panelMenuStyle.paddingTop) || 0) + (parseFloat(panelMenuStyle.paddingBottom) || 0);
+			const neededH = Math.ceil(itemsTotalH + padV);
 			const currentH = mainPanel.clientHeight || parseFloat(menu.style.height) || 0;
 			const playerHeight = getPlayerHeight();
 			const availAllowedH = Math.max(120, (playerHeight || 500) - (isEmbed ? 56 : 88));
 			const maxAllowedH = isEmbed ? availAllowedH : Math.max(200, availAllowedH);
 			if (neededH > currentH + 2 && currentH < maxAllowedH) {
 				const nextH = Math.min(neededH, maxAllowedH);
+				if (Math.abs(nextH - currentH) <= 2) return;
 				menu.style.height = `${nextH}px`;
 				mainPanel.style.height = `${nextH}px`;
-				if (panelMenu.style.height) panelMenu.style.height = `${nextH}px`;
 				if (popupContent && popupContent.style.height) popupContent.style.height = `${nextH}px`;
 			}
 		}
@@ -3186,7 +5653,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 					el("div", { className: "ytp-menuitem-icon" }, [createFlowIconSvg(24)]),
 					el("div", {
 						className: "ytp-menuitem-label",
-						textContent: "コメント流し"
+						textContent: "コメント流し・軽量化"
 					}),
 					valueEl
 				]);
@@ -3245,7 +5712,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 					id: "ytfc-embed-modal",
 					role: "dialog",
 					"aria-modal": "true",
-					"aria-label": "コメント流し設定",
+					"aria-label": "コメント流し・軽量化設定",
 					onPointerdown: (e) => e.stopPropagation(),
 					onMousedown: (e) => e.stopPropagation(),
 					onClick: (e) => {
@@ -3300,7 +5767,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 				el("span", { className: "ytfc-embed-menu-item-icon" }, [createFlowIconSvg(24)]),
 				el("span", {
 					className: "ytfc-embed-menu-item-label",
-					textContent: "コメント流し"
+					textContent: "コメント流し・軽量化"
 				}),
 				valueEl
 			]);
@@ -3431,6 +5898,43 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			panelRefs.durationRange.value = String(settings.duration);
 			panelRefs.durationVal.textContent = `${settings.duration.toFixed(1)}秒`;
 			panelRefs.areaSelect.value = String(settings.displayArea);
+			panelRefs.optVirtualChatSwitch.setAttribute("aria-checked", String(settings.optVirtualChat));
+			panelRefs.optVirtualChatVal.textContent = settings.optVirtualChat ? "ON" : "OFF";
+			panelRefs.optCpuTamerSwitch.setAttribute("aria-checked", String(settings.optCpuTamer));
+			panelRefs.optCpuTamerVal.textContent = settings.optCpuTamer ? "ON" : "OFF";
+			panelRefs.optResourceLocksSwitch.setAttribute("aria-checked", String(settings.optResourceLocks));
+			panelRefs.optResourceLocksVal.textContent = settings.optResourceLocks ? "ON" : "OFF";
+			panelRefs.optRenderLiteSwitch.setAttribute("aria-checked", String(settings.optRenderLite));
+			panelRefs.optRenderLiteVal.textContent = settings.optRenderLite ? "ON" : "OFF";
+			panelRefs.optDisableTickerSwitch.setAttribute("aria-checked", String(settings.optDisableTicker));
+			panelRefs.optDisableTickerVal.textContent = settings.optDisableTicker ? "ON" : "OFF";
+			panelRefs.chatFontSelect.value = settings.chatFontPreset;
+			if (document.activeElement !== panelRefs.chatCustomFontInput) panelRefs.chatCustomFontInput.value = settings.chatCustomFont;
+			const showAvatars = !settings.optHideChatAvatars;
+			panelRefs.chatShowAvatarsSwitch.setAttribute("aria-checked", String(showAvatars));
+			panelRefs.chatShowAvatarsVal.textContent = showAvatars ? "ON" : "OFF";
+			panelRefs.chatAvatarSizeRange.value = String(settings.chatAvatarSize);
+			panelRefs.chatAvatarSizeVal.textContent = `${settings.chatAvatarSize}px`;
+			panelRefs.chatTwoLineSwitch.setAttribute("aria-checked", String(settings.chatTwoLine));
+			panelRefs.chatTwoLineVal.textContent = settings.chatTwoLine ? "2行" : "1行";
+			panelRefs.chatShowTimeSwitch.setAttribute("aria-checked", String(settings.chatShowTime));
+			panelRefs.chatShowTimeVal.textContent = settings.chatShowTime ? "表示" : "非表示";
+			panelRefs.chatShowAuthorSwitch.setAttribute("aria-checked", String(settings.chatShowAuthor));
+			panelRefs.chatShowAuthorVal.textContent = settings.chatShowAuthor ? "表示" : "非表示";
+			panelRefs.chatTimeFontSizeRange.value = String(settings.chatTimeFontSize);
+			panelRefs.chatTimeFontSizeVal.textContent = `${settings.chatTimeFontSize}px`;
+			panelRefs.chatAuthorFontSizeRange.value = String(settings.chatAuthorFontSize);
+			panelRefs.chatAuthorFontSizeVal.textContent = `${settings.chatAuthorFontSize}px`;
+			panelRefs.chatMessageFontSizeRange.value = String(settings.chatMessageFontSize);
+			panelRefs.chatMessageFontSizeVal.textContent = `${settings.chatMessageFontSize}px`;
+			panelRefs.chatRowPaddingYRange.value = String(settings.chatRowPaddingY);
+			panelRefs.chatRowPaddingYVal.textContent = `${settings.chatRowPaddingY}px`;
+			panelRefs.chatRowPaddingXRange.value = String(settings.chatRowPaddingX);
+			panelRefs.chatRowPaddingXVal.textContent = `${settings.chatRowPaddingX}px`;
+			panelRefs.chatAvatarGapRange.value = String(settings.chatAvatarGap);
+			panelRefs.chatAvatarGapVal.textContent = `${settings.chatAvatarGap}px`;
+			panelRefs.chatLineHeightRange.value = String(settings.chatLineHeight);
+			panelRefs.chatLineHeightVal.textContent = `${settings.chatLineHeight.toFixed(2)}`;
 		}
 		function buildCustomSettingsPanel({ isModal = false, onClose = null } = {}) {
 			const settings = getSettings();
@@ -3440,7 +5944,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			});
 			const headerTitle = el("span", {
 				className: "ytp-panel-title",
-				textContent: "コメント流し設定"
+				textContent: "コメント流し・軽量化"
 			});
 			let header;
 			if (isModal) {
@@ -3717,7 +6221,323 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 				value: String(a.value),
 				textContent: a.label
 			})));
-			const body = el("div", { className: "ytfc-panel-body" }, [
+			const areaRow = el("div", { className: "ytfc-row" }, [el("div", {
+				className: "ytfc-label",
+				textContent: "表示領域"
+			}), areaSelect]);
+			const actionsRow = el("div", { className: "ytfc-actions" }, [el("button", {
+				type: "button",
+				className: "ytfc-btn",
+				textContent: "テストコメント表示",
+				onClick: (e) => {
+					e.stopPropagation();
+					onTriggerDemo();
+				}
+			}), el("button", {
+				type: "button",
+				className: "ytfc-btn",
+				textContent: "初期設定に戻す",
+				onClick: (e) => {
+					e.stopPropagation();
+					updateSettings(isEmbed ? Object.assign({}, DEFAULT_SETTINGS, { enabled: false }) : DEFAULT_SETTINGS, {
+						preview: true,
+						refreshPanel: true
+					});
+				}
+			})]);
+			function buildOptimizerSwitchRow(key, label, desc) {
+				const valEl = el("span", { className: "ytfc-val" });
+				const switchEl = el("button", {
+					type: "button",
+					role: "switch",
+					className: "ytfc-switch",
+					"aria-label": label,
+					"aria-checked": String(settings[key]),
+					onClick: (e) => {
+						e.stopPropagation();
+						updateSettings({ [key]: !getSettings()[key] }, { refreshPanel: true });
+					}
+				});
+				return {
+					row: el("div", { className: "ytfc-opt-item" }, [el("div", { className: "ytfc-row-inline" }, [el("div", {
+						className: "ytfc-label",
+						style: { gap: "8px" }
+					}, [label, valEl]), switchEl]), el("div", {
+						className: "ytfc-opt-desc",
+						textContent: desc
+					})]),
+					switchEl,
+					valEl
+				};
+			}
+			const optVirtualChat = buildOptimizerSwitchRow("optVirtualChat", "軽量バーチャルチャット", "Polymer チャット描画を停止し、バーチャルスクロール独自チャットに置換＋弾幕へ直接連携します（切替時にチャット欄のみ自動で切り替わります）。");
+			const optCpuTamer = buildOptimizerSwitchRow("optCpuTamer", "CPU タイマー最適化", "YouTube 全体の setTimeout / setInterval を描画フレーム（rAF）へ統合し、バックグラウンドタブの負荷を大幅に抑制します。");
+			const optResourceLocks = buildOptimizerSwitchRow("optResourceLocks", "リソースロック解除", "Web Locks の保持を回避し、非アクティブ時に待機 IndexedDB を閉じてブラウザのタブスリープを有効化します。");
+			const optRenderLite = buildOptimizerSwitchRow("optRenderLite", "描画・メモリ軽量化", "アンビエント（背景発光）描画停止・画面外コメント/関連動画の遅延描画・視聴者数アニメ停止・背景タブのアニメ凍結を行います。");
+			const optDisableTicker = buildOptimizerSwitchRow("optDisableTicker", "スパチャティッカー停止", "チャット上部に固定されるスパチャ・メンシの進行バー再描画ループを停止し、スパチャ発生時の CPU 上昇を抑えます（本文はチャット欄へ表示）。");
+			const chatFontSelect = el("select", {
+				className: "ytfc-select",
+				"aria-label": "チャットのフォントプリセット",
+				onChange: (e) => {
+					updateSettings({ chatFontPreset: e.target.value }, { refreshPanel: true });
+				}
+			}, FONT_PRESETS.map((p) => el("option", {
+				value: p.id,
+				textContent: p.label
+			})));
+			const chatCustomFontInput = el("input", {
+				type: "text",
+				className: "ytfc-text-input",
+				placeholder: "任意のフォント名（空欄でプリセット適用）",
+				"aria-label": "チャットの任意のフォント名",
+				onKeydown: stopHotkeyPropagation,
+				onKeyup: stopHotkeyPropagation,
+				onKeypress: stopHotkeyPropagation,
+				onInput: (e) => {
+					updateSettings({ chatCustomFont: e.target.value });
+				}
+			});
+			const chatFontRow = el("div", { className: "ytfc-row" }, [
+				el("div", {
+					className: "ytfc-label",
+					textContent: "フォント"
+				}),
+				chatFontSelect,
+				chatCustomFontInput
+			]);
+			const chatTwoLineVal = el("span", { className: "ytfc-val" });
+			const chatTwoLineSwitch = el("button", {
+				type: "button",
+				role: "switch",
+				className: "ytfc-switch",
+				"aria-label": "チャットを2行表示にする",
+				"aria-checked": String(settings.chatTwoLine),
+				onClick: (e) => {
+					e.stopPropagation();
+					updateSettings({ chatTwoLine: !getSettings().chatTwoLine }, { refreshPanel: true });
+				}
+			});
+			const chatTwoLineRow = el("div", { className: "ytfc-opt-item" }, [el("div", { className: "ytfc-row-inline" }, [el("div", {
+				className: "ytfc-label",
+				style: { gap: "8px" }
+			}, ["2行レイアウト", chatTwoLineVal]), chatTwoLineSwitch]), el("div", {
+				className: "ytfc-opt-desc",
+				textContent: "1行目に時間とユーザー名、2行目にチャット本文を表示します。"
+			})]);
+			const chatShowAvatarsVal = el("span", { className: "ytfc-val" });
+			const chatShowAvatarsSwitch = el("button", {
+				type: "button",
+				role: "switch",
+				className: "ytfc-switch",
+				"aria-label": "ユーザーアイコンを表示",
+				"aria-checked": String(!settings.optHideChatAvatars),
+				onClick: (e) => {
+					e.stopPropagation();
+					updateSettings({ optHideChatAvatars: !getSettings().optHideChatAvatars }, { refreshPanel: true });
+				}
+			});
+			const chatShowAvatarsRow = el("div", { className: "ytfc-row-inline" }, [el("div", {
+				className: "ytfc-label",
+				style: { gap: "8px" }
+			}, ["アイコンを表示", chatShowAvatarsVal]), chatShowAvatarsSwitch]);
+			const chatAvatarSizeVal = el("span", { className: "ytfc-val" });
+			const chatAvatarSizeRange = el("input", {
+				type: "range",
+				className: "ytfc-range",
+				min: "14",
+				max: "40",
+				step: "2",
+				"aria-label": "アイコンサイズ",
+				onInput: (e) => {
+					updateSettings({ chatAvatarSize: Number(e.target.value) }, { refreshPanel: true });
+				}
+			});
+			const chatAvatarSizeRow = el("div", { className: "ytfc-row" }, [el("div", { className: "ytfc-label" }, ["アイコンサイズ", chatAvatarSizeVal]), chatAvatarSizeRange]);
+			const chatShowTimeVal = el("span", { className: "ytfc-val" });
+			const chatShowTimeSwitch = el("button", {
+				type: "button",
+				role: "switch",
+				className: "ytfc-switch",
+				"aria-label": "時間を表示",
+				"aria-checked": String(settings.chatShowTime),
+				onClick: (e) => {
+					e.stopPropagation();
+					updateSettings({ chatShowTime: !getSettings().chatShowTime }, { refreshPanel: true });
+				}
+			});
+			const chatShowTimeRow = el("div", { className: "ytfc-row-inline" }, [el("div", {
+				className: "ytfc-label",
+				style: { gap: "8px" }
+			}, ["時間を表示", chatShowTimeVal]), chatShowTimeSwitch]);
+			const chatShowAuthorVal = el("span", { className: "ytfc-val" });
+			const chatShowAuthorSwitch = el("button", {
+				type: "button",
+				role: "switch",
+				className: "ytfc-switch",
+				"aria-label": "ユーザー名を表示",
+				"aria-checked": String(settings.chatShowAuthor),
+				onClick: (e) => {
+					e.stopPropagation();
+					updateSettings({ chatShowAuthor: !getSettings().chatShowAuthor }, { refreshPanel: true });
+				}
+			});
+			const chatShowAuthorRow = el("div", { className: "ytfc-row-inline" }, [el("div", {
+				className: "ytfc-label",
+				style: { gap: "8px" }
+			}, ["ユーザー名を表示", chatShowAuthorVal]), chatShowAuthorSwitch]);
+			const chatTimeFontSizeVal = el("span", { className: "ytfc-val" });
+			const chatTimeFontSizeRange = el("input", {
+				type: "range",
+				className: "ytfc-range",
+				min: "9",
+				max: "20",
+				step: "1",
+				"aria-label": "時間の文字サイズ",
+				onInput: (e) => {
+					updateSettings({ chatTimeFontSize: Number(e.target.value) }, { refreshPanel: true });
+				}
+			});
+			const chatTimeFontSizeRow = el("div", { className: "ytfc-row" }, [el("div", { className: "ytfc-label" }, ["時間のフォントサイズ", chatTimeFontSizeVal]), chatTimeFontSizeRange]);
+			const chatAuthorFontSizeVal = el("span", { className: "ytfc-val" });
+			const chatAuthorFontSizeRange = el("input", {
+				type: "range",
+				className: "ytfc-range",
+				min: "10",
+				max: "24",
+				step: "1",
+				"aria-label": "ユーザー名の文字サイズ",
+				onInput: (e) => {
+					updateSettings({ chatAuthorFontSize: Number(e.target.value) }, { refreshPanel: true });
+				}
+			});
+			const chatAuthorFontSizeRow = el("div", { className: "ytfc-row" }, [el("div", { className: "ytfc-label" }, ["ユーザー名のフォントサイズ", chatAuthorFontSizeVal]), chatAuthorFontSizeRange]);
+			const chatMessageFontSizeVal = el("span", { className: "ytfc-val" });
+			const chatMessageFontSizeRange = el("input", {
+				type: "range",
+				className: "ytfc-range",
+				min: "10",
+				max: "28",
+				step: "1",
+				"aria-label": "チャット本文の文字サイズ",
+				onInput: (e) => {
+					updateSettings({ chatMessageFontSize: Number(e.target.value) }, { refreshPanel: true });
+				}
+			});
+			const chatMessageFontSizeRow = el("div", { className: "ytfc-row" }, [el("div", { className: "ytfc-label" }, ["チャット本文のフォントサイズ", chatMessageFontSizeVal]), chatMessageFontSizeRange]);
+			const chatRowPaddingYVal = el("span", { className: "ytfc-val" });
+			const chatRowPaddingYRange = el("input", {
+				type: "range",
+				className: "ytfc-range",
+				min: "0",
+				max: "10",
+				step: "1",
+				"aria-label": "行の上下余白",
+				onInput: (e) => {
+					updateSettings({ chatRowPaddingY: Number(e.target.value) }, { refreshPanel: true });
+				}
+			});
+			const chatRowPaddingYRow = el("div", { className: "ytfc-row" }, [el("div", { className: "ytfc-label" }, ["行の上下余白（詰め具合）", chatRowPaddingYVal]), chatRowPaddingYRange]);
+			const chatRowPaddingXVal = el("span", { className: "ytfc-val" });
+			const chatRowPaddingXRange = el("input", {
+				type: "range",
+				className: "ytfc-range",
+				min: "4",
+				max: "20",
+				step: "1",
+				"aria-label": "左右の余白",
+				onInput: (e) => {
+					updateSettings({ chatRowPaddingX: Number(e.target.value) }, { refreshPanel: true });
+				}
+			});
+			const chatRowPaddingXRow = el("div", { className: "ytfc-row" }, [el("div", { className: "ytfc-label" }, ["左右の余白", chatRowPaddingXVal]), chatRowPaddingXRange]);
+			const chatAvatarGapVal = el("span", { className: "ytfc-val" });
+			const chatAvatarGapRange = el("input", {
+				type: "range",
+				className: "ytfc-range",
+				min: "2",
+				max: "14",
+				step: "1",
+				"aria-label": "アイコンとテキストの間隔",
+				onInput: (e) => {
+					updateSettings({ chatAvatarGap: Number(e.target.value) }, { refreshPanel: true });
+				}
+			});
+			const chatAvatarGapRow = el("div", { className: "ytfc-row" }, [el("div", { className: "ytfc-label" }, ["アイコンとテキストの間隔", chatAvatarGapVal]), chatAvatarGapRange]);
+			const chatLineHeightVal = el("span", { className: "ytfc-val" });
+			const chatLineHeightRange = el("input", {
+				type: "range",
+				className: "ytfc-range",
+				min: "1.05",
+				max: "1.6",
+				step: "0.05",
+				"aria-label": "行間",
+				onInput: (e) => {
+					updateSettings({ chatLineHeight: Number(e.target.value) }, { refreshPanel: true });
+				}
+			});
+			const chatLineHeightRow = el("div", { className: "ytfc-row" }, [el("div", { className: "ytfc-label" }, ["テキストの行間", chatLineHeightVal]), chatLineHeightRange]);
+			const chatDesignResetBtn = el("button", {
+				type: "button",
+				className: "ytfc-btn",
+				textContent: "チャットデザインを初期化",
+				onClick: (e) => {
+					e.stopPropagation();
+					updateSettings({
+						chatFontPreset: DEFAULT_SETTINGS.chatFontPreset,
+						chatCustomFont: DEFAULT_SETTINGS.chatCustomFont,
+						optHideChatAvatars: DEFAULT_SETTINGS.optHideChatAvatars,
+						chatAvatarSize: DEFAULT_SETTINGS.chatAvatarSize,
+						chatTwoLine: DEFAULT_SETTINGS.chatTwoLine,
+						chatShowTime: DEFAULT_SETTINGS.chatShowTime,
+						chatShowAuthor: DEFAULT_SETTINGS.chatShowAuthor,
+						chatTimeFontSize: DEFAULT_SETTINGS.chatTimeFontSize,
+						chatAuthorFontSize: DEFAULT_SETTINGS.chatAuthorFontSize,
+						chatMessageFontSize: DEFAULT_SETTINGS.chatMessageFontSize,
+						chatRowPaddingY: DEFAULT_SETTINGS.chatRowPaddingY,
+						chatRowPaddingX: DEFAULT_SETTINGS.chatRowPaddingX,
+						chatAvatarGap: DEFAULT_SETTINGS.chatAvatarGap,
+						chatLineHeight: DEFAULT_SETTINGS.chatLineHeight
+					}, { refreshPanel: true });
+				}
+			});
+			const optAllOnBtn = el("button", {
+				type: "button",
+				className: "ytfc-btn",
+				textContent: "軽量化をすべて ON",
+				onClick: (e) => {
+					e.stopPropagation();
+					updateSettings({
+						optVirtualChat: true,
+						optCpuTamer: true,
+						optResourceLocks: true,
+						optRenderLite: true,
+						optDisableTicker: true
+					}, { refreshPanel: true });
+				}
+			});
+			const optAllOffBtn = el("button", {
+				type: "button",
+				className: "ytfc-btn",
+				textContent: "軽量化をすべて OFF",
+				onClick: (e) => {
+					e.stopPropagation();
+					updateSettings({
+						optVirtualChat: false,
+						optCpuTamer: false,
+						optResourceLocks: false,
+						optRenderLite: false,
+						optDisableTicker: false
+					}, { refreshPanel: true });
+				}
+			});
+			const optNote = el("div", {
+				className: "ytfc-opt-note",
+				textContent: "※ 軽量化エンジンは YouTube 全体（視聴・チャット・背景タブ・Holodex 埋め込み）に適用されます。バーチャルチャット切替時はチャット欄のみ自動で再読込します（動画再生は中断されません）。"
+			});
+			const flowPane = el("div", {
+				className: "ytfc-tab-pane",
+				role: "tabpanel"
+			}, [
 				enabledRow,
 				superChatRow,
 				membershipRow,
@@ -3729,34 +6549,103 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 				standardEmojiOpacityRow,
 				customEmojiOpacityRow,
 				durationRow,
-				el("div", { className: "ytfc-row" }, [el("div", {
-					className: "ytfc-label",
-					textContent: "表示領域"
-				}), areaSelect]),
-				el("div", { className: "ytfc-actions" }, [el("button", {
-					type: "button",
-					className: "ytfc-btn",
-					textContent: "テストコメント表示",
-					onClick: (e) => {
-						e.stopPropagation();
-						onTriggerDemo();
-					}
-				}), el("button", {
-					type: "button",
-					className: "ytfc-btn",
-					textContent: "初期設定に戻す",
-					onClick: (e) => {
-						e.stopPropagation();
-						updateSettings(isEmbed ? Object.assign({}, DEFAULT_SETTINGS, { enabled: false }) : DEFAULT_SETTINGS, {
-							preview: true,
-							refreshPanel: true
-						});
-					}
-				})])
+				areaRow,
+				actionsRow
+			]);
+			const chatPane = el("div", {
+				className: "ytfc-tab-pane",
+				role: "tabpanel",
+				hidden: ""
+			}, [
+				chatFontRow,
+				chatTwoLineRow,
+				chatShowAvatarsRow,
+				chatAvatarSizeRow,
+				chatShowTimeRow,
+				chatShowAuthorRow,
+				chatTimeFontSizeRow,
+				chatAuthorFontSizeRow,
+				chatMessageFontSizeRow,
+				chatRowPaddingYRow,
+				chatRowPaddingXRow,
+				chatAvatarGapRow,
+				chatLineHeightRow,
+				el("div", { className: "ytfc-actions" }, [chatDesignResetBtn])
+			]);
+			const optPane = el("div", {
+				className: "ytfc-tab-pane",
+				role: "tabpanel",
+				hidden: ""
+			}, [
+				optVirtualChat.row,
+				optDisableTicker.row,
+				optCpuTamer.row,
+				optResourceLocks.row,
+				optRenderLite.row,
+				optNote,
+				el("div", { className: "ytfc-actions" }, [optAllOnBtn, optAllOffBtn])
+			]);
+			let activeTab = "flow";
+			function selectTab(nextTab) {
+				activeTab = nextTab === "chat" || nextTab === "opt" ? nextTab : "flow";
+				flowTabBtn.setAttribute("aria-selected", String(activeTab === "flow"));
+				chatTabBtn.setAttribute("aria-selected", String(activeTab === "chat"));
+				optTabBtn.setAttribute("aria-selected", String(activeTab === "opt"));
+				flowPane.hidden = activeTab !== "flow";
+				chatPane.hidden = activeTab !== "chat";
+				optPane.hidden = activeTab !== "opt";
+				body.scrollTop = 0;
+			}
+			const flowTabBtn = el("button", {
+				type: "button",
+				role: "tab",
+				className: "ytfc-tab-btn",
+				"aria-selected": "true",
+				textContent: "コメント流し",
+				onClick: (e) => {
+					e.stopPropagation();
+					selectTab("flow");
+				}
+			});
+			const chatTabBtn = el("button", {
+				type: "button",
+				role: "tab",
+				className: "ytfc-tab-btn",
+				"aria-selected": "false",
+				textContent: "チャット",
+				onClick: (e) => {
+					e.stopPropagation();
+					selectTab("chat");
+				}
+			});
+			const optTabBtn = el("button", {
+				type: "button",
+				role: "tab",
+				className: "ytfc-tab-btn",
+				"aria-selected": "false",
+				textContent: "軽量化",
+				onClick: (e) => {
+					e.stopPropagation();
+					selectTab("opt");
+				}
+			});
+			const tabsBar = el("div", {
+				className: "ytfc-tabs",
+				role: "tablist"
+			}, [
+				flowTabBtn,
+				chatTabBtn,
+				optTabBtn
+			]);
+			const body = el("div", { className: "ytfc-panel-body" }, [
+				flowPane,
+				chatPane,
+				optPane
 			]);
 			panel.addEventListener("click", (e) => e.stopPropagation());
 			panel.addEventListener("mousedown", (e) => e.stopPropagation());
 			panel.appendChild(header);
+			panel.appendChild(tabsBar);
 			panel.appendChild(body);
 			Object.assign(panelRefs, {
 				root: panel,
@@ -3785,7 +6674,43 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 				customEmojiOpacityVal,
 				durationRange,
 				durationVal,
-				areaSelect
+				areaSelect,
+				optVirtualChatSwitch: optVirtualChat.switchEl,
+				optVirtualChatVal: optVirtualChat.valEl,
+				optCpuTamerSwitch: optCpuTamer.switchEl,
+				optCpuTamerVal: optCpuTamer.valEl,
+				optResourceLocksSwitch: optResourceLocks.switchEl,
+				optResourceLocksVal: optResourceLocks.valEl,
+				optRenderLiteSwitch: optRenderLite.switchEl,
+				optRenderLiteVal: optRenderLite.valEl,
+				optDisableTickerSwitch: optDisableTicker.switchEl,
+				optDisableTickerVal: optDisableTicker.valEl,
+				chatFontSelect,
+				chatCustomFontInput,
+				chatTwoLineSwitch,
+				chatTwoLineVal,
+				chatShowAvatarsSwitch,
+				chatShowAvatarsVal,
+				chatAvatarSizeRange,
+				chatAvatarSizeVal,
+				chatShowTimeSwitch,
+				chatShowTimeVal,
+				chatShowAuthorSwitch,
+				chatShowAuthorVal,
+				chatTimeFontSizeRange,
+				chatTimeFontSizeVal,
+				chatAuthorFontSizeRange,
+				chatAuthorFontSizeVal,
+				chatMessageFontSizeRange,
+				chatMessageFontSizeVal,
+				chatRowPaddingYRange,
+				chatRowPaddingYVal,
+				chatRowPaddingXRange,
+				chatRowPaddingXVal,
+				chatAvatarGapRange,
+				chatAvatarGapVal,
+				chatLineHeightRange,
+				chatLineHeightVal
 			});
 			syncSettingsPanelUI();
 			return panel;
@@ -3796,7 +6721,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 		};
 	}
 	// src/player/player-frame.js
-	function initPlayerFrame({ isEmbed = false } = {}) {
+	function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = null } = {}) {
 		let settings = loadSettings();
 		let persistedEnabled = settings.enabled;
 		if (isEmbed) settings = Object.assign({}, settings, { enabled: false });
@@ -3812,7 +6737,30 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 		let playerHeight = 0;
 		let chatFrameWindow = null;
 		let lastSentChatActive = null;
+		let lastPlaybackSyncPerf = 0;
 		let overlayStyleCache = null;
+		const seenFlowMsgIds = /* @__PURE__ */ new Set();
+		function filterUniqueFlowMessages(batch) {
+			if (!Array.isArray(batch) || batch.length === 0) return [];
+			const out = [];
+			for (let i = 0; i < batch.length; i++) {
+				const msg = batch[i];
+				if (!msg) continue;
+				if (msg.id) {
+					if (seenFlowMsgIds.has(msg.id)) continue;
+					seenFlowMsgIds.add(msg.id);
+					if (seenFlowMsgIds.size > 3e3) {
+						let removed = 0;
+						for (const key of seenFlowMsgIds) {
+							seenFlowMsgIds.delete(key);
+							if (++removed >= 1e3) break;
+						}
+					}
+				}
+				out.push(msg);
+			}
+			return out;
+		}
 		const metricsCache = createMetricsCache();
 		function getComputedFontSizePx() {
 			if (settings.sizeMode === "fixed") return settings.fontSize;
@@ -3911,7 +6859,19 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			updateSettings,
 			settingsPanel
 		});
+		function reloadChatFrameForMode(nextOptVirtualChat) {
+			if (embedChatClient) return;
+			if (postToChatFrame({
+				type: "CHAT_RELOAD_FOR_MODE",
+				optVirtualChat: nextOptVirtualChat
+			})) return;
+			try {
+				const iframe = document.querySelector("iframe#chatframe");
+				if (iframe?.contentWindow) iframe.contentWindow.location.reload();
+			} catch {}
+		}
 		function updateSettings(patch, options = {}) {
+			const prevOptVirtualChat = settings.optVirtualChat;
 			settings = sanitizeSettings(Object.assign({}, settings, patch));
 			if (isEmbed) {
 				if (Object.keys(patch || {}).some((k) => k !== "enabled")) saveSettings(Object.assign({}, settings, { enabled: persistedEnabled }));
@@ -3919,6 +6879,12 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 				persistedEnabled = settings.enabled;
 				saveSettings(settings);
 			}
+			if (typeof onOptimizerSettingsChange === "function") onOptimizerSettingsChange(settings);
+			if (prevOptVirtualChat !== settings.optVirtualChat) reloadChatFrameForMode(settings.optVirtualChat);
+			else postToChatFrame({
+				type: "CHAT_DESIGN_SYNC",
+				settings
+			});
 			applyOverlayStyles();
 			playerUI.updateControlIndicators();
 			if (!settings.enabled) danmaku.clearAllComments();
@@ -3981,6 +6947,17 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 				return false;
 			}
 		}
+		function postPlaybackSync(force = false) {
+			if (embedChatClient || !videoEl) return;
+			const now = performance.now();
+			if (!force && now - lastPlaybackSyncPerf < 1500) return;
+			if (postToChatFrame({
+				type: "CHAT_PLAYBACK_SYNC",
+				currentTimeMs: Math.round((Number(videoEl.currentTime) || 0) * 1e3),
+				playbackRate: videoEl.playbackRate || 1,
+				paused: Boolean(videoEl.paused || videoEl.ended)
+			})) lastPlaybackSyncPerf = now;
+		}
 		function syncChatFrameState(force = false) {
 			if (embedChatClient) {
 				embedChatClient.sync();
@@ -3993,6 +6970,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 				type: "CHAT_CONTROL",
 				active
 			})) lastSentChatActive = active;
+			if (force) postPlaybackSync(true);
 		}
 		function notifyChatFrameSeek(phase) {
 			if (embedChatClient) {
@@ -4043,10 +7021,12 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 		function onVideoPause() {
 			danmaku.syncPlaybackState();
 			syncChatFrameState();
+			postPlaybackSync(true);
 		}
 		function onVideoPlay() {
 			danmaku.syncPlaybackState();
 			syncChatFrameState();
+			postPlaybackSync(true);
 			if (isEmbed && !playerUI.isControlBarButtonConnected()) try {
 				playerUI.ensureControlBarButton();
 				playerUI.ensureEmbedBottomSheetIntegration();
@@ -4054,8 +7034,13 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 		}
 		function onVideoRateChange() {
 			danmaku.syncPlaybackState();
+			postPlaybackSync(true);
+		}
+		function onVideoTimeUpdate() {
+			postPlaybackSync(false);
 		}
 		function onVideoSeeking() {
+			seenFlowMsgIds.clear();
 			danmaku.clearAllComments();
 			danmaku.suppressFor(450);
 			notifyChatFrameSeek("seeking");
@@ -4064,14 +7049,17 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			danmaku.syncPlaybackState();
 			syncChatFrameState();
 			notifyChatFrameSeek("seeked");
+			postPlaybackSync(true);
 		}
 		function bindVideoEvents(video) {
 			if (videoEl === video) return;
 			if (videoEl) {
 				videoEl.removeEventListener("pause", onVideoPause);
+				videoEl.removeEventListener("ended", onVideoPause);
 				videoEl.removeEventListener("play", onVideoPlay);
 				videoEl.removeEventListener("playing", onVideoPlay);
 				videoEl.removeEventListener("ratechange", onVideoRateChange);
+				videoEl.removeEventListener("timeupdate", onVideoTimeUpdate);
 				videoEl.removeEventListener("seeking", onVideoSeeking);
 				videoEl.removeEventListener("seeked", onVideoSeeked);
 				if (isEmbed) {
@@ -4083,9 +7071,11 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			videoEl = video;
 			if (!videoEl) return;
 			videoEl.addEventListener("pause", onVideoPause);
+			videoEl.addEventListener("ended", onVideoPause);
 			videoEl.addEventListener("play", onVideoPlay);
 			videoEl.addEventListener("playing", onVideoPlay);
 			videoEl.addEventListener("ratechange", onVideoRateChange);
+			videoEl.addEventListener("timeupdate", onVideoTimeUpdate);
 			videoEl.addEventListener("seeking", onVideoSeeking);
 			videoEl.addEventListener("seeked", onVideoSeeked);
 			if (isEmbed) {
@@ -4095,6 +7085,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			}
 			danmaku.syncPlaybackState();
 			syncChatFrameState();
+			postPlaybackSync(true);
 		}
 		function stopBootstrapObserver() {
 			if (bootstrapObserver) {
@@ -4248,12 +7239,14 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			}
 			if (data.type === "CHAT_BATCH" && Array.isArray(data.payload)) {
 				ensurePlayerAttached();
-				danmaku.enqueueComments(data.payload, false);
+				const uniqueBatch = filterUniqueFlowMessages(data.payload);
+				if (uniqueBatch.length > 0) danmaku.enqueueComments(uniqueBatch, false);
 				return;
 			}
 			if (data.type === "CHAT_MESSAGE" && data.payload) {
 				ensurePlayerAttached();
-				danmaku.enqueueComments([data.payload], false);
+				const unique = filterUniqueFlowMessages([data.payload]);
+				if (unique.length > 0) danmaku.enqueueComments(unique, false);
 			}
 		});
 		else window.addEventListener("pagehide", () => {
@@ -4279,6 +7272,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			settingsPanel.syncSettingsPanelUI();
 		});
 		window.addEventListener("yt-navigate-finish", () => {
+			seenFlowMsgIds.clear();
 			danmaku.clearAllComments();
 			chatFrameWindow = null;
 			lastSentChatActive = null;
@@ -4318,8 +7312,22 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 		if (isWatchLikePage()) startPlayerBootstrap();
 	}
 	// src/index.js
-	var path = window.location.pathname;
-	if (path.startsWith("/live_chat")) initChatFrame();
-	else if (window.self === window.top && window.location.hostname === "www.youtube.com") initPlayerFrame({ isEmbed: false });
-	else if (path.startsWith("/embed/") && isEmbeddedInHolodex()) initPlayerFrame({ isEmbed: true });
+	var optimizerCtx = initOptimizers();
+	function initInteractiveModules() {
+		const path = window.location.pathname;
+		if (path.startsWith("/live_chat")) initChatFrame({
+			chatInterceptor: optimizerCtx.chatInterceptor,
+			initialSettings: optimizerCtx.initialSettings
+		});
+		else if (window.self === window.top && window.location.hostname === "www.youtube.com") initPlayerFrame({
+			isEmbed: false,
+			onOptimizerSettingsChange: optimizerCtx.applySettings
+		});
+		else if (path.startsWith("/embed/") && isEmbeddedInHolodex()) initPlayerFrame({
+			isEmbed: true,
+			onOptimizerSettingsChange: optimizerCtx.applySettings
+		});
+	}
+	if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initInteractiveModules, { once: true });
+	else initInteractiveModules();
 })();

@@ -1,0 +1,318 @@
+/* ---------------------------------------------------------------------------
+ * Virtual-Scroll Lightweight Live Chat Styles (/live_chat & /live_chat_replay)
+ * --------------------------------------------------------------------------- */
+
+/* Hide YouTube's heavy Polymer item list while keeping header, ticker, polls & input intact */
+html.ytvc-active yt-live-chat-item-list-renderer {
+  display: none !important;
+}
+@supports (content-visibility: hidden) {
+  html.ytvc-active yt-live-chat-item-list-renderer {
+    content-visibility: hidden !important;
+  }
+}
+
+html.ytvc-active #item-list {
+  position: relative !important;
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+}
+
+/* Virtual Chat Root & Scroll Viewport */
+#ytvc-root {
+  --ytvc-bg: var(--yt-live-chat-background-color, #ffffff);
+  --ytvc-fg: var(--yt-live-chat-primary-text-color, #0f0f0f);
+  --ytvc-muted: var(--yt-live-chat-secondary-text-color, #606060);
+  --ytvc-hover: rgba(0, 0, 0, 0.04);
+  --ytvc-owner-bg: #ffd600;
+  --ytvc-owner-fg: #111111;
+  --ytvc-mod-fg: #5e84f1;
+  --ytvc-member-fg: #107516;
+  --ytvc-deleted-fg: rgba(96, 96, 96, 0.7);
+  --ytvc-btn-bg: rgba(15, 15, 15, 0.88);
+  --ytvc-btn-fg: #ffffff;
+  --ytvc-font-family: 'Roboto', 'YouTube Noto', Arial, 'Yu Gothic UI', sans-serif;
+  --ytvc-avatar-size: 24px;
+  --ytvc-time-size: 11px;
+  --ytvc-author-size: 13px;
+  --ytvc-msg-size: 13px;
+  --ytvc-row-py: 3px;
+  --ytvc-row-px: 10px;
+  --ytvc-avatar-gap: 6px;
+  --ytvc-line-height: 1.25;
+
+  position: relative;
+  z-index: 2;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ytvc-bg);
+  color: var(--ytvc-fg);
+  font-family: var(--ytvc-font-family);
+  font-size: var(--ytvc-msg-size);
+  line-height: var(--ytvc-line-height);
+  contain: strict;
+  box-sizing: border-box;
+}
+
+html[dark] #ytvc-root {
+  --ytvc-bg: var(--yt-live-chat-background-color, #0f0f0f);
+  --ytvc-fg: var(--yt-live-chat-primary-text-color, #f1f1f1);
+  --ytvc-muted: var(--yt-live-chat-secondary-text-color, rgba(255, 255, 255, 0.7));
+  --ytvc-hover: rgba(255, 255, 255, 0.05);
+  --ytvc-mod-fg: #5e84f1;
+  --ytvc-member-fg: #2ba640;
+  --ytvc-deleted-fg: rgba(255, 255, 255, 0.45);
+  --ytvc-btn-bg: rgba(62, 166, 255, 0.92);
+  --ytvc-btn-fg: #0f0f0f;
+}
+
+.ytvc-viewport {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(144, 144, 144, 0.4) transparent;
+}
+.ytvc-viewport::-webkit-scrollbar {
+  width: 8px;
+}
+.ytvc-viewport::-webkit-scrollbar-thumb {
+  background: rgba(144, 144, 144, 0.35);
+  border-radius: 4px;
+}
+
+.ytvc-spacer {
+  position: relative;
+  width: 100%;
+  min-height: 100%;
+}
+
+/* Individual Virtualized Row (absolutely positioned via translate3d for zero reflow) */
+.ytvc-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: var(--ytvc-row-py) var(--ytvc-row-px);
+  box-sizing: border-box;
+  contain: layout style;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+.ytvc-row:hover {
+  background: var(--ytvc-hover);
+}
+
+/* Normal text message layout */
+.ytvc-normal {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ytvc-avatar-gap);
+}
+#ytvc-root.ytvc-two-line .ytvc-normal {
+  align-items: center;
+}
+.ytvc-avatar {
+  width: var(--ytvc-avatar-size);
+  height: var(--ytvc-avatar-size);
+  border-radius: 50%;
+  flex: 0 0 var(--ytvc-avatar-size);
+  object-fit: cover;
+  margin-top: 1px;
+  background: rgba(128, 128, 128, 0.2);
+}
+#ytvc-root.ytvc-two-line .ytvc-avatar {
+  margin-top: 0;
+}
+#ytvc-root.ytvc-hide-avatars .ytvc-avatar {
+  display: none;
+}
+
+.ytvc-content {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ytvc-meta {
+  display: inline;
+}
+#ytvc-root.ytvc-two-line .ytvc-meta {
+  display: block;
+  line-height: 1.15;
+  margin-bottom: 1px;
+}
+#ytvc-root.ytvc-two-line .ytvc-msg {
+  display: block;
+}
+
+.ytvc-time {
+  font-size: var(--ytvc-time-size);
+  color: var(--ytvc-muted);
+  margin-right: 4px;
+  font-variant-numeric: tabular-nums;
+}
+#ytvc-root.ytvc-hide-time .ytvc-time {
+  display: none;
+}
+
+.ytvc-author {
+  font-size: var(--ytvc-author-size);
+  font-weight: 500;
+  color: var(--ytvc-muted);
+  margin-right: 5px;
+}
+#ytvc-root.ytvc-hide-author .ytvc-author,
+#ytvc-root.ytvc-hide-author .ytvc-badge-icon,
+#ytvc-root.ytvc-hide-author .ytvc-badge-tag,
+#ytvc-root.ytvc-hide-author .ytvc-card-author {
+  display: none;
+}
+#ytvc-root.ytvc-hide-time.ytvc-hide-author .ytvc-meta {
+  display: none;
+}
+.ytvc-author-owner {
+  background: var(--ytvc-owner-bg);
+  color: var(--ytvc-owner-fg);
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-weight: 700;
+}
+.ytvc-author-moderator {
+  color: var(--ytvc-mod-fg);
+  font-weight: 600;
+}
+.ytvc-author-member {
+  color: var(--ytvc-member-fg);
+  font-weight: 600;
+}
+
+.ytvc-badge-icon {
+  display: inline-block;
+  width: calc(var(--ytvc-author-size) * 1.08);
+  height: calc(var(--ytvc-author-size) * 1.08);
+  vertical-align: -2px;
+  margin-right: 4px;
+  object-fit: contain;
+}
+.ytvc-badge-tag {
+  display: inline-block;
+  font-size: calc(var(--ytvc-author-size) * 0.78);
+  font-weight: 700;
+  line-height: 1.2;
+  padding: 1px 4px;
+  border-radius: 3px;
+  margin-right: 4px;
+  vertical-align: 1px;
+  background: rgba(94, 132, 241, 0.18);
+  color: var(--ytvc-mod-fg);
+}
+
+.ytvc-msg {
+  font-size: var(--ytvc-msg-size);
+  color: var(--ytvc-fg);
+}
+.ytvc-deleted {
+  font-size: var(--ytvc-msg-size);
+  color: var(--ytvc-deleted-fg);
+  font-style: italic;
+}
+
+.ytvc-emoji {
+  width: calc(var(--ytvc-msg-size) * 1.48);
+  height: calc(var(--ytvc-msg-size) * 1.48);
+  vertical-align: -0.22em;
+  margin: 0 1px;
+  object-fit: contain;
+  display: inline-block;
+}
+
+/* Super Chat / Super Sticker / Membership Cards (compact & zero-shadow for minimal paint cost) */
+.ytvc-card {
+  border-radius: 4px;
+  overflow: hidden;
+  contain: layout style paint;
+}
+.ytvc-card .ytvc-avatar {
+  width: calc(var(--ytvc-avatar-size) * 0.85);
+  height: calc(var(--ytvc-avatar-size) * 0.85);
+  flex: 0 0 calc(var(--ytvc-avatar-size) * 0.85);
+  margin-top: 0;
+}
+.ytvc-card-header {
+  display: flex;
+  align-items: center;
+  gap: var(--ytvc-avatar-gap);
+  padding: 3px 8px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.ytvc-card-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.ytvc-card-author {
+  font-size: var(--ytvc-author-size);
+  opacity: 0.92;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.ytvc-card-amount {
+  font-size: var(--ytvc-msg-size);
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.ytvc-card-body {
+  padding: 3px 8px 4px;
+  font-size: var(--ytvc-msg-size);
+  line-height: var(--ytvc-line-height);
+}
+.ytvc-sticker-img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+/* Floating Jump-to-Bottom Pill Button */
+.ytvc-scroll-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 10;
+  border: none;
+  border-radius: 999px;
+  padding: 6px 14px;
+  background: var(--ytvc-btn-bg);
+  color: var(--ytvc-btn-fg);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ytvc-scroll-btn[hidden] {
+  display: none !important;
+}
+.ytvc-scroll-btn:hover {
+  filter: brightness(1.08);
+}

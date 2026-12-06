@@ -102,7 +102,7 @@ export function buildCommentElement(msg, fontPx, settings, metricsCache) {
     stickerImg.src = msg.stickerUrl;
     stickerImg.alt = msg.amount || 'Super Sticker';
     stickerImg.decoding = 'async';
-    const stH = Math.round(fontPx * 1.75);
+    const stH = Math.round(fontPx * 1.35);
     stickerImg.height = stH;
     stickerImg.width = Math.round(
       stH * (entry && entry.status === 'ready' ? entry.aspectRatio : 1),

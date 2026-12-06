@@ -210,6 +210,9 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
   width: 24px;
   height: 24px;
 }
+.ytfc-menu-item .ytp-menuitem-label {
+  white-space: nowrap;
+}
 
 /* Custom Settings Sub-Panel inside YouTube Gear Menu */
 .ytp-settings-menu.ytfc-custom-open {
@@ -237,6 +240,69 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 .ytfc-settings-panel[hidden] {
   display: none !important;
 }
+/* Settings Panel Top Tabs */
+.ytfc-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  flex-shrink: 0;
+}
+.ytfc-tab-btn {
+  border: none;
+  background: transparent;
+  color: #bbb;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 5px 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+.ytfc-tab-btn[aria-selected='true'] {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font-weight: 600;
+}
+.ytfc-tab-btn:hover:not([aria-selected='true']) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+.ytfc-tab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.ytfc-tab-pane[hidden] {
+  display: none !important;
+}
+.ytfc-opt-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.ytfc-opt-desc {
+  font-size: 10.5px;
+  line-height: 1.38;
+  color: rgba(255, 255, 255, 0.62);
+}
+.ytfc-opt-note {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: #80deea;
+  background: rgba(128, 222, 234, 0.1);
+  border: 1px solid rgba(128, 222, 234, 0.22);
+  border-radius: 5px;
+  padding: 6px 8px;
+}
+
 .ytfc-panel-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -450,6 +516,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
   .ytfc-switch::after,
   .ytfc-swatch,
   .ytfc-seg-btn,
+  .ytfc-tab-btn,
   .ytfc-btn {
     transition: none;
   }

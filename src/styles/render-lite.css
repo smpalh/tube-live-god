@@ -1,0 +1,100 @@
+/* ---------------------------------------------------------------------------
+ * Render & Memory Lightweighting Styles (scoped to html.ytfc-render-lite)
+ * Follows Modern Web Guidance: content-visibility + contain-intrinsic-size
+ * with @supports fallbacks, never applied to above-the-fold player elements.
+ * --------------------------------------------------------------------------- */
+
+/* 1. Disable Ambient Mode / Cinematics GPU canvas completely */
+html.ytfc-render-lite #cinematics,
+html.ytfc-render-lite #cinematics-container,
+html.ytfc-render-lite canvas.ytp-cinematics-canvas {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+@supports (content-visibility: hidden) {
+  html.ytfc-render-lite #cinematics,
+  html.ytfc-render-lite #cinematics-container {
+    content-visibility: hidden !important;
+  }
+}
+
+/* 2. Stop live viewer/like rolling-number animation churn */
+html.ytfc-render-lite yt-animated-rolling-number,
+html.ytfc-render-lite yt-animated-rolling-number *,
+html.ytfc-render-lite yt-animated-rolling-character,
+html.ytfc-render-lite yt-animated-rolling-character * {
+  animation: none !important;
+  transition: none !important;
+  will-change: auto !important;
+}
+
+/* 3. Defer rendering & isolate layout for below-the-fold heavy sections */
+html.ytfc-render-lite #comments ytd-comment-thread-renderer,
+html.ytfc-render-lite #related ytd-compact-video-renderer,
+html.ytfc-render-lite #related yt-lockup-view-model,
+html.ytfc-render-lite ytd-rich-grid-renderer ytd-rich-item-renderer {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 110px;
+}
+
+html.ytfc-render-lite ytd-comments#comments {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 600px;
+}
+
+@supports not (content-visibility: auto) {
+  html.ytfc-render-lite #comments ytd-comment-thread-renderer,
+  html.ytfc-render-lite #related ytd-compact-video-renderer,
+  html.ytfc-render-lite #related yt-lockup-view-model,
+  html.ytfc-render-lite ytd-rich-grid-renderer ytd-rich-item-renderer,
+  html.ytfc-render-lite ytd-comments#comments {
+    contain: layout style paint;
+  }
+}
+
+/* 4. Reduce GPU layer / repaint waste in Live Chat chrome & fallback native list */
+html.ytfc-hide-ticker yt-live-chat-ticker-renderer {
+  display: none !important;
+}
+@supports (content-visibility: hidden) {
+  html.ytfc-hide-ticker yt-live-chat-ticker-renderer {
+    content-visibility: hidden !important;
+  }
+}
+
+html.ytfc-render-lite yt-live-chat-ticker-renderer yt-live-chat-ticker-paid-message-item-renderer,
+html.ytfc-render-lite yt-live-chat-ticker-renderer yt-live-chat-ticker-sponsor-item-renderer {
+  contain: layout style paint;
+  will-change: auto !important;
+}
+
+html.ytfc-render-lite yt-live-chat-item-list-renderer #items > * {
+  contain: layout style;
+  will-change: auto !important;
+}
+
+html.ytfc-render-lite yt-live-chat-renderer #action-panel,
+html.ytfc-render-lite yt-live-chat-renderer #panel-pages {
+  contain: layout style;
+}
+
+/* 5. Remove expensive animated thumbnail hover preview overlays & skeleton shimmers */
+html.ytfc-render-lite ytd-moving-thumbnail-renderer,
+html.ytfc-render-lite .ytp-ce-element-shadow {
+  display: none !important;
+}
+
+html.ytfc-render-lite .yt-spec-touch-feedback-shape__fill,
+html.ytfc-render-lite tp-yt-paper-ripple {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* 6. Background Tab Super-Saver: freeze all non-essential CSS animations while hidden */
+html.ytfc-render-lite.ytfc-tab-hidden *,
+html.ytfc-render-lite.ytfc-tab-hidden *::before,
+html.ytfc-render-lite.ytfc-tab-hidden *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}

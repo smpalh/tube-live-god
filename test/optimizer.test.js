@@ -1,0 +1,746 @@
+import { describe, expect, it, vi } from 'vite-plus/test';
+
+import {
+  extractAndStripChatActions,
+  optimizeAvatarUrl,
+  parseVirtualChatItem,
+} from '../src/chat/chat-data-parser.js';
+import { installLiveChatInterceptor } from '../src/chat/chat-interceptor.js';
+import { createVirtualChatController, createVirtualScrollModel } from '../src/chat/virtual-chat.js';
+import { installCpuTamer } from '../src/optimizer/cpu-tamer.js';
+import { installRenderLiteOptimizer } from '../src/optimizer/engine-tamer.js';
+import { installResourceLocksUnholder } from '../src/optimizer/resource-locks.js';
+import { sanitizeSettings } from '../src/shared/settings.js';
+
+describe('optimizer settings', () => {
+  it('defaults all lightweighting modules to enabled and time hidden in chat design', () => {
+    const s = sanitizeSettings(null);
+    expect(s.optVirtualChat).toBe(true);
+    expect(s.optCpuTamer).toBe(true);
+    expect(s.optResourceLocks).toBe(true);
+    expect(s.optRenderLite).toBe(true);
+    expect(s.optDisableTicker).toBe(true);
+    expect(s.optHideChatAvatars).toBe(false);
+    expect(s.chatFontPreset).toBe('gothic');
+    expect(s.chatCustomFont).toBe('');
+    expect(s.chatAvatarSize).toBe(24);
+    expect(s.chatTwoLine).toBe(false);
+    expect(s.chatShowTime).toBe(false);
+    expect(s.chatShowAuthor).toBe(true);
+    expect(s.chatTimeFontSize).toBe(11);
+    expect(s.chatAuthorFontSize).toBe(13);
+    expect(s.chatMessageFontSize).toBe(13);
+    expect(s.chatRowPaddingY).toBe(3);
+    expect(s.chatRowPaddingX).toBe(10);
+    expect(s.chatAvatarGap).toBe(6);
+    expect(s.chatLineHeight).toBe(1.25);
+  });
+
+  it('persists and clamps chat design & lightweighting settings', () => {
+    const s = sanitizeSettings({
+      optVirtualChat: false,
+      optCpuTamer: true,
+      optResourceLocks: false,
+      optRenderLite: false,
+      optHideChatAvatars: true,
+      chatAvatarSize: 100,
+      chatTwoLine: true,
+      chatShowTime: true,
+      chatShowAuthor: false,
+      chatTimeFontSize: 4,
+      chatAuthorFontSize: 50,
+      chatMessageFontSize: 18,
+      chatRowPaddingY: 0,
+      chatRowPaddingX: 2,
+      chatAvatarGap: 99,
+      chatLineHeight: 0.5,
+    });
+    expect(s.optVirtualChat).toBe(false);
+    expect(s.optCpuTamer).toBe(true);
+    expect(s.optResourceLocks).toBe(false);
+    expect(s.optRenderLite).toBe(false);
+    expect(s.optHideChatAvatars).toBe(true);
+    expect(s.chatAvatarSize).toBe(40);
+    expect(s.chatTwoLine).toBe(true);
+    expect(s.chatShowTime).toBe(true);
+    expect(s.chatShowAuthor).toBe(false);
+    expect(s.chatTimeFontSize).toBe(9);
+    expect(s.chatAuthorFontSize).toBe(24);
+    expect(s.chatMessageFontSize).toBe(18);
+    expect(s.chatRowPaddingY).toBe(0);
+    expect(s.chatRowPaddingX).toBe(4);
+    expect(s.chatAvatarGap).toBe(14);
+    expect(s.chatLineHeight).toBe(1.05);
+  });
+});
+
+describe('virtual chat data parser & action stripper', () => {
+  it('downscales avatar URLs and parses text messages with author badges', () => {
+    expect(optimizeAvatarUrl('//yt3.ggpht.com/abc=s64-c-k-c0x00ffffff-no-rj')).toBe(
+      'https://yt3.ggpht.com/abc=s32-c-k-c0x00ffffff-no-rj',
+    );
+
+    const parsed = parseVirtualChatItem({
+      liveChatTextMessageRenderer: {
+        id: 'm1',
+        authorExternalChannelId: 'ch1',
+        authorName: { simpleText: 'ModUser' },
+        authorPhoto: {
+          thumbnails: [{ url: '//yt3.ggpht.com/u=s64-c-k-c0x00ffffff-no-rj' }],
+        },
+        authorBadges: [
+          {
+            liveChatAuthorBadgeRenderer: { icon: { iconType: 'MODERATOR' }, tooltip: 'Moderator' },
+          },
+        ],
+        timestampText: { simpleText: '12:34' },
+        message: { runs: [{ text: 'こんにちは！' }] },
+      },
+    });
+
+    expect(parsed).toMatchObject({
+      id: 'm1',
+      authorExternalChannelId: 'ch1',
+      kind: 'normal',
+      authorName: 'ModUser',
+      authorPhoto: 'https://yt3.ggpht.com/u=s32-c-k-c0x00ffffff-no-rj',
+      authorType: 'moderator',
+      timestampText: '12:34',
+      flowMsg: { kind: 'normal', runs: [{ t: 'text', v: 'こんにちは！' }] },
+    });
+  });
+
+  it('strips addChatItemAction while preserving banners and polls for Polymer', () => {
+    const actions = [
+      {
+        addChatItemAction: {
+          item: {
+            liveChatTextMessageRenderer: {
+              id: 'live-1',
+              authorName: { simpleText: 'Alice' },
+              message: { runs: [{ text: 'わこつ' }] },
+            },
+          },
+        },
+      },
+      {
+        addLiveChatTickerItemAction: {
+          item: { liveChatTickerPaidMessageItemRenderer: { id: 'tick-1' } },
+        },
+      },
+      {
+        addBannerToLiveChatCommand: { bannerRenderer: { id: 'pin-1' } },
+      },
+      {
+        showLiveChatActionPanelAction: { panelToShow: { id: 'poll-1' } },
+      },
+      {
+        markChatItemAsDeletedAction: { targetItemId: 'live-0' },
+      },
+      {
+        replayChatItemAction: {
+          videoOffsetTimeMsec: '45000',
+          actions: [
+            {
+              addChatItemAction: {
+                item: {
+                  liveChatPaidMessageRenderer: {
+                    id: 'rep-sc-1',
+                    authorName: { simpleText: 'Bob' },
+                    purchaseAmountText: { simpleText: '¥1,000' },
+                    headerBackgroundColor: 0xff1565c0,
+                    bodyBackgroundColor: 0xff1e88e5,
+                    message: { runs: [{ text: '応援してます' }] },
+                  },
+                },
+              },
+            },
+            {
+              updateLiveChatPollAction: { pollToUpdate: { id: 'poll-1' } },
+            },
+          ],
+        },
+      },
+    ];
+
+    const res = extractAndStripChatActions(actions, { stripForPolymer: true });
+    expect(res.adds).toHaveLength(1);
+    expect(res.adds[0].id).toBe('live-1');
+    expect(res.deletesById).toEqual(['live-0']);
+    expect(res.replayAdds).toHaveLength(1);
+    expect(res.replayAdds[0].offsetMs).toBe(45000);
+    expect(res.replayAdds[0].item.kind).toBe('superchat');
+
+    // Polymer keeps banner, poll panel, and replay poll update — zero addChatItemAction!
+    expect(res.remainingActions).toHaveLength(3);
+    expect(res.remainingActions[0]).toHaveProperty('addBannerToLiveChatCommand');
+    expect(res.remainingActions[1]).toHaveProperty('showLiveChatActionPanelAction');
+    expect(res.remainingActions[2].replayChatItemAction.actions).toHaveLength(1);
+    expect(res.remainingActions[2].replayChatItemAction.actions[0]).toHaveProperty(
+      'updateLiveChatPollAction',
+    );
+  });
+
+  it('preserves a no-op sentinel replayChatItemAction at chunk end when all replay items are stripped', () => {
+    const actions = [
+      {
+        replayChatItemAction: {
+          videoOffsetTimeMsec: '12000',
+          actions: [
+            {
+              addChatItemAction: {
+                item: {
+                  liveChatTextMessageRenderer: {
+                    id: 'r1',
+                    message: { runs: [{ text: 'first' }] },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+      {
+        replayChatItemAction: {
+          videoOffsetTimeMsec: '45000',
+          actions: [
+            {
+              addChatItemAction: {
+                item: {
+                  liveChatTextMessageRenderer: {
+                    id: 'r2',
+                    message: { runs: [{ text: 'last' }] },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    ];
+
+    const res = extractAndStripChatActions(actions, { stripForPolymer: true });
+    expect(res.replayAdds).toHaveLength(2);
+    expect(res.remainingActions).toEqual([
+      {
+        replayChatItemAction: {
+          videoOffsetTimeMsec: '45000',
+          actions: [],
+        },
+      },
+    ]);
+  });
+});
+
+describe('virtual scroll ring buffer model', () => {
+  it('computes visible range via binary search and updates offsets on height measurement', () => {
+    const model = createVirtualScrollModel({ maxHistory: 100, overscanPx: 40 });
+    const batch = Array.from({ length: 50 }, (_, idx) => ({
+      id: `msg-${idx}`,
+      estHeight: 40,
+      kind: 'normal',
+      runs: [{ t: 'text', v: `line ${idx}` }],
+    }));
+
+    const { added, evictedHeight } = model.appendItems(batch);
+    expect(added).toHaveLength(50);
+    expect(evictedHeight).toBe(0);
+    expect(model.getTotalHeight()).toBe(2000);
+
+    // Viewport [400..600] with 40px overscan -> [360..640] => indices 9..15
+    const range = model.getVisibleRange(400, 200);
+    expect(range).toEqual({ start: 9, end: 15 });
+
+    // Update row 10 from 40px to 100px (+60px)
+    expect(model.setItemHeight(10, 100)).toBe(true);
+    expect(model.getTotalHeight()).toBe(2060);
+    expect(model.getItemOffset(11)).toBe(500);
+  });
+
+  it('evicts oldest rows beyond maxHistory, reports evictedHeight, and deduplicates ids', () => {
+    const model = createVirtualScrollModel({ maxHistory: 5, overscanPx: 0 });
+    model.appendItems([
+      { id: '1', estHeight: 30 },
+      { id: '2', estHeight: 50 },
+      { id: '2', estHeight: 50 }, // duplicate ignored
+      { id: '3', estHeight: 40 },
+    ]);
+    expect(model.items).toHaveLength(3);
+
+    const res = model.appendItems([
+      { id: '4', estHeight: 30 },
+      { id: '5', estHeight: 30 },
+      { id: '6', estHeight: 30 },
+      { id: '7', estHeight: 30 },
+    ]);
+    // 2 oldest items ('1' = 30px, '2' = 50px) evicted
+    expect(model.items.map((x) => x.id)).toEqual(['3', '4', '5', '6', '7']);
+    expect(res.evictedHeight).toBe(80);
+    expect(model.getTotalHeight()).toBe(160);
+
+    expect(model.markDeletedById('5')).toBe(true);
+    expect(model.items.find((x) => x.id === '5').deleted).toBe(true);
+  });
+});
+
+describe('live chat interceptor', () => {
+  it('intercepts ytInitialData and fetch responses, stripping chat items for Polymer', async () => {
+    const received = [];
+    const mockFetch = vi.fn(async (url) => {
+      if (String(url).includes('get_live_chat')) {
+        return new Response(
+          JSON.stringify({
+            continuationContents: {
+              liveChatContinuation: {
+                continuations: [{ timedContinuationData: { continuation: 'tok-2' } }],
+                actions: [
+                  {
+                    addChatItemAction: {
+                      item: {
+                        liveChatTextMessageRenderer: {
+                          id: 'f1',
+                          message: { runs: [{ text: 'fetched msg' }] },
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('ok', { status: 200 });
+    });
+
+    const mockWin = { fetch: mockFetch };
+    const interceptor = installLiveChatInterceptor(mockWin, { enabled: true });
+
+    // Simulate YouTube assigning window.ytInitialData before consumer attaches
+    mockWin.ytInitialData = {
+      contents: {
+        liveChatRenderer: {
+          actions: [
+            {
+              addChatItemAction: {
+                item: {
+                  liveChatTextMessageRenderer: {
+                    id: 'init-1',
+                    message: { runs: [{ text: 'initial msg' }] },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    };
+
+    // Polymer receives stripped initial actions
+    expect(mockWin.ytInitialData.contents.liveChatRenderer.actions).toEqual([]);
+
+    // Attaching consumer replays buffered initial payload
+    interceptor.setConsumer((payload) => received.push(payload));
+    expect(received).toHaveLength(1);
+    expect(received[0].isInitial).toBe(true);
+    expect(received[0].adds[0].id).toBe('init-1');
+
+    // Fetch live chat update
+    const resp = await mockWin.fetch('/youtubei/v1/live_chat/get_live_chat?key=abc');
+    const jsonForPolymer = await resp.json();
+    expect(jsonForPolymer.continuationContents.liveChatContinuation.actions).toEqual([]);
+    expect(jsonForPolymer.continuationContents.liveChatContinuation.continuations).toHaveLength(1);
+    expect(received).toHaveLength(2);
+    expect(received[1].adds[0].id).toBe('f1');
+
+    interceptor.uninstall();
+  });
+
+  it('intercepts XMLHttpRequest get_live_chat_replay responses and strips chat items', () => {
+    const received = [];
+    class MockXHR {
+      constructor() {
+        this.readyState = 0;
+        this.status = 0;
+        this.responseType = '';
+        this._rawText = '';
+      }
+      open(_method, _url) {}
+      send() {
+        this.readyState = 4;
+        this.status = 200;
+        this._rawText = JSON.stringify({
+          continuationContents: {
+            liveChatContinuation: {
+              actions: [
+                {
+                  replayChatItemAction: {
+                    videoOffsetTimeMsec: '25000',
+                    actions: [
+                      {
+                        addChatItemAction: {
+                          item: {
+                            liveChatTextMessageRenderer: {
+                              id: 'xhr-r1',
+                              message: { runs: [{ text: 'from xhr replay' }] },
+                            },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        });
+      }
+      get responseText() {
+        return this._rawText;
+      }
+      get response() {
+        return this._rawText;
+      }
+      addEventListener() {}
+    }
+
+    const mockWin = { XMLHttpRequest: MockXHR };
+    const interceptor = installLiveChatInterceptor(mockWin, { enabled: true });
+    interceptor.setConsumer((payload) => received.push(payload));
+
+    const xhr = new mockWin.XMLHttpRequest();
+    xhr.open('POST', '/youtubei/v1/live_chat/get_live_chat_replay?key=test');
+    xhr.send('{}');
+
+    const strippedForPolymer = JSON.parse(xhr.responseText);
+    expect(strippedForPolymer.continuationContents.liveChatContinuation.actions).toEqual([
+      { replayChatItemAction: { videoOffsetTimeMsec: '25000', actions: [] } },
+    ]);
+    expect(received).toHaveLength(1);
+    expect(received[0].source).toBe('get_live_chat_replay');
+    expect(received[0].replayAdds[0].offsetMs).toBe(25000);
+    expect(received[0].replayAdds[0].item.id).toBe('xhr-r1');
+
+    interceptor.uninstall();
+  });
+});
+
+describe('virtual chat replay scheduler', () => {
+  it('queues future initial replay items, emits on playback sync, and keeps chunks on seeked', () => {
+    const flowed = [];
+    const mockDoc = {
+      hidden: true,
+      readyState: 'complete',
+      addEventListener() {},
+      removeEventListener() {},
+      documentElement: { classList: { add() {}, remove() {} } },
+    };
+
+    const vc = createVirtualChatController({
+      doc: mockDoc,
+      onFlowMessages: (batch) => flowed.push(...batch),
+    });
+
+    // Initial replay payload with pre-stream (-5s) + future (+10s, +11s) messages
+    vc.handleInterceptedPayload({
+      source: 'initial',
+      isInitial: true,
+      adds: [],
+      replayAdds: [
+        {
+          offsetMs: -5000,
+          item: {
+            id: 'pre-1',
+            kind: 'normal',
+            flowMsg: { kind: 'normal', runs: [{ t: 'text', v: 'wait' }] },
+          },
+        },
+        {
+          offsetMs: 10000,
+          item: {
+            id: 'fut-1',
+            kind: 'normal',
+            flowMsg: { kind: 'normal', runs: [{ t: 'text', v: 'hello10' }] },
+          },
+        },
+        {
+          offsetMs: 11000,
+          item: {
+            id: 'fut-2',
+            kind: 'normal',
+            flowMsg: { kind: 'normal', runs: [{ t: 'text', v: 'hello11' }] },
+          },
+        },
+      ],
+    });
+
+    // Not yet synced -> nothing prematurely flowed
+    expect(flowed).toHaveLength(0);
+
+    // Sync video playback to 10.1s -> 'fut-1' flows, 'fut-2' remains queued
+    vc.syncPlaybackClock({ currentTimeMs: 10100, playbackRate: 1, paused: false });
+    expect(flowed.map((m) => m.runs[0].v)).toEqual(['hello10']);
+
+    // Simulate seeked arriving AFTER a new chunk was already queued during seeking
+    vc.handleSeek('seeking');
+    vc.handleInterceptedPayload({
+      source: 'get_live_chat_replay',
+      isInitial: false,
+      adds: [],
+      replayAdds: [
+        {
+          offsetMs: 60000,
+          item: {
+            id: 'seek-1',
+            kind: 'normal',
+            flowMsg: { kind: 'normal', runs: [{ t: 'text', v: 'afterSeek' }] },
+          },
+        },
+      ],
+    });
+    // 'seeked' must NOT wipe 'seek-1'
+    vc.handleSeek('seeked');
+    vc.syncPlaybackClock({ currentTimeMs: 60100, playbackRate: 1, paused: false });
+    expect(flowed.map((m) => m.runs[0].v)).toEqual(['hello10', 'afterSeek']);
+
+    // Pausing stops replay chat from draining even when new chunks arrive
+    vc.syncPlaybackClock({ currentTimeMs: 60500, playbackRate: 1, paused: true });
+    vc.handleInterceptedPayload({
+      source: 'get_live_chat_replay',
+      isInitial: false,
+      adds: [],
+      replayAdds: [
+        {
+          offsetMs: 60550,
+          item: {
+            id: 'paused-1',
+            kind: 'normal',
+            flowMsg: { kind: 'normal', runs: [{ t: 'text', v: 'duringPause' }] },
+          },
+        },
+      ],
+    });
+    expect(flowed.map((m) => m.runs[0].v)).toEqual(['hello10', 'afterSeek']);
+
+    // Resuming delivers the queued message cleanly
+    vc.syncPlaybackClock({ currentTimeMs: 60600, playbackRate: 1, paused: false });
+    expect(flowed.map((m) => m.runs[0].v)).toEqual(['hello10', 'afterSeek', 'duringPause']);
+
+    // Duplicate live or overlapping poll messages with the same id must NEVER flow twice
+    vc.handleInterceptedPayload({
+      source: 'get_live_chat',
+      isInitial: false,
+      adds: [
+        {
+          id: 'dup-1',
+          kind: 'normal',
+          flowMsg: { kind: 'normal', runs: [{ t: 'text', v: 'once' }] },
+        },
+      ],
+      replayAdds: [],
+    });
+    vc.handleInterceptedPayload({
+      source: 'get_live_chat',
+      isInitial: false,
+      adds: [
+        {
+          id: 'dup-1',
+          kind: 'normal',
+          flowMsg: { kind: 'normal', runs: [{ t: 'text', v: 'once' }] },
+        },
+      ],
+      replayAdds: [],
+    });
+    expect(flowed.map((m) => m.runs[0].v)).toEqual(['hello10', 'afterSeek', 'duringPause', 'once']);
+
+    vc.destroy();
+  });
+});
+
+describe('CPU Tamer', () => {
+  it('coalesces multiple timers onto requestAnimationFrame and supports cancellation', () => {
+    let now = 1000;
+    let rafQueue = [];
+    const nativeTimeouts = new Map();
+    let nextNativeId = 1;
+
+    const mockWin = {
+      performance: { now: () => now },
+      document: {
+        hidden: false,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      setTimeout(fn, delay) {
+        const id = nextNativeId++;
+        nativeTimeouts.set(id, { fn, dueAt: now + (delay || 0) });
+        return id;
+      },
+      clearTimeout(id) {
+        nativeTimeouts.delete(id);
+      },
+      setInterval: vi.fn(),
+      clearInterval: vi.fn(),
+      requestAnimationFrame(cb) {
+        const id = nextNativeId++;
+        rafQueue.push({ id, cb });
+        return id;
+      },
+      cancelAnimationFrame(id) {
+        rafQueue = rafQueue.filter((item) => item.id !== id);
+      },
+    };
+
+    const ctrl = installCpuTamer(mockWin, { enabled: true });
+    const calls = [];
+
+    mockWin.setTimeout(() => calls.push('a'), 50);
+    const canceledId = mockWin.setTimeout(() => calls.push('canceled'), 50);
+    mockWin.setTimeout((tag) => calls.push(tag), 52, 'b');
+    mockWin.clearTimeout(canceledId);
+
+    // Advance time to 1050 and run wake timer -> schedules 1 rAF
+    now = 1050;
+    for (const [id, t] of Array.from(nativeTimeouts.entries())) {
+      if (t.dueAt <= now) {
+        nativeTimeouts.delete(id);
+        t.fn();
+      }
+    }
+    expect(rafQueue).toHaveLength(1);
+
+    // Trigger single rAF frame -> both 'a' and 'b' (within coalesce window) flush in 1 batch!
+    const frame = rafQueue.shift();
+    frame.cb(now);
+    expect(calls).toEqual(['a', 'b']);
+    expect(ctrl.getStats().flushes).toBe(1);
+
+    ctrl.uninstall();
+  });
+});
+
+describe('Resource Locks Unholder', () => {
+  it('bypasses navigator.locks and closes idle tracked IndexedDB handles', async () => {
+    const origLockSpy = vi.fn();
+    const closeSpy = vi.fn();
+    const mockDb = {
+      close: closeSpy,
+      transaction: vi.fn(),
+      addEventListener() {},
+    };
+
+    const mockWin = {
+      setTimeout,
+      clearTimeout,
+      addEventListener() {},
+      removeEventListener() {},
+      document: {
+        hidden: true,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      navigator: {
+        locks: {
+          request: origLockSpy,
+          query: async () => ({ held: [{ name: 'yt' }], pending: [] }),
+        },
+      },
+      indexedDB: {
+        open() {
+          const listeners = {};
+          const req = {
+            result: mockDb,
+            addEventListener(ev, fn) {
+              listeners[ev] = fn;
+            },
+          };
+          Promise.resolve().then(() => listeners.success && listeners.success());
+          return req;
+        },
+      },
+    };
+
+    const ctrl = installResourceLocksUnholder(mockWin, { enabled: true });
+
+    const lockResult = await mockWin.navigator.locks.request('yt-lock', (lock) => lock.name);
+    expect(lockResult).toBe('yt-lock');
+    expect(origLockSpy).not.toHaveBeenCalled();
+
+    // Open a tracked IDB connection and force-release it
+    mockWin.indexedDB.open('LogsDatabaseV2', 1);
+    await Promise.resolve();
+    expect(ctrl.getStats().trackedDbs).toBe(1);
+
+    const closed = ctrl.releaseIdleDatabases(true);
+    expect(closed).toBe(1);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+
+    ctrl.uninstall();
+  });
+});
+
+describe('Render Lite Optimizer', () => {
+  it('short-circuits drawImage only on cinematics canvases and toggles root class', () => {
+    const origDraw = vi.fn();
+    class MockCtx2D {}
+    MockCtx2D.prototype.drawImage = origDraw;
+
+    const classes = new Set();
+    const mockDoc = {
+      hidden: false,
+      readyState: 'complete',
+      documentElement: {
+        classList: {
+          toggle(cls, force) {
+            if (force) classes.add(cls);
+            else classes.delete(cls);
+          },
+          remove(...list) {
+            list.forEach((c) => classes.delete(c));
+          },
+        },
+        appendChild() {},
+      },
+      head: { appendChild() {} },
+      body: null,
+      getElementById: () => null,
+      createElement: () => ({ id: '', textContent: '' }),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+
+    const mockWin = {
+      document: mockDoc,
+      CanvasRenderingContext2D: MockCtx2D,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+
+    const ctrl = installRenderLiteOptimizer(mockWin, { enabled: true });
+    expect(classes.has('ytfc-render-lite')).toBe(true);
+
+    const cinematicsCtx = new MockCtx2D();
+    cinematicsCtx.canvas = {
+      classList: { contains: (c) => c === 'ytp-cinematics-canvas' },
+    };
+    cinematicsCtx.drawImage('video', 0, 0);
+    expect(origDraw).not.toHaveBeenCalled();
+    expect(ctrl.getStats().skippedCanvasDraws).toBe(1);
+
+    const normalCtx = new MockCtx2D();
+    normalCtx.canvas = {
+      classList: { contains: () => false },
+      closest: () => null,
+    };
+    normalCtx.drawImage('img', 0, 0);
+    expect(origDraw).toHaveBeenCalledTimes(1);
+
+    ctrl.setEnabled(false);
+    expect(classes.has('ytfc-render-lite')).toBe(false);
+    cinematicsCtx.drawImage('video', 0, 0);
+    expect(origDraw).toHaveBeenCalledTimes(2);
+
+    ctrl.uninstall();
+  });
+});

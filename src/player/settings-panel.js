@@ -80,6 +80,70 @@ export function createSettingsPanelController({
     panelRefs.durationVal.textContent = `${settings.duration.toFixed(1)}秒`;
 
     panelRefs.areaSelect.value = String(settings.displayArea);
+
+    panelRefs.optVirtualChatSwitch.setAttribute('aria-checked', String(settings.optVirtualChat));
+    panelRefs.optVirtualChatVal.textContent = settings.optVirtualChat ? 'ON' : 'OFF';
+
+    panelRefs.optCpuTamerSwitch.setAttribute('aria-checked', String(settings.optCpuTamer));
+    panelRefs.optCpuTamerVal.textContent = settings.optCpuTamer ? 'ON' : 'OFF';
+
+    panelRefs.optResourceLocksSwitch.setAttribute(
+      'aria-checked',
+      String(settings.optResourceLocks),
+    );
+    panelRefs.optResourceLocksVal.textContent = settings.optResourceLocks ? 'ON' : 'OFF';
+
+    panelRefs.optRenderLiteSwitch.setAttribute('aria-checked', String(settings.optRenderLite));
+    panelRefs.optRenderLiteVal.textContent = settings.optRenderLite ? 'ON' : 'OFF';
+
+    panelRefs.optDisableTickerSwitch.setAttribute(
+      'aria-checked',
+      String(settings.optDisableTicker),
+    );
+    panelRefs.optDisableTickerVal.textContent = settings.optDisableTicker ? 'ON' : 'OFF';
+
+    // Chat Design Tab
+    panelRefs.chatFontSelect.value = settings.chatFontPreset;
+    if (document.activeElement !== panelRefs.chatCustomFontInput) {
+      panelRefs.chatCustomFontInput.value = settings.chatCustomFont;
+    }
+
+    const showAvatars = !settings.optHideChatAvatars;
+    panelRefs.chatShowAvatarsSwitch.setAttribute('aria-checked', String(showAvatars));
+    panelRefs.chatShowAvatarsVal.textContent = showAvatars ? 'ON' : 'OFF';
+
+    panelRefs.chatAvatarSizeRange.value = String(settings.chatAvatarSize);
+    panelRefs.chatAvatarSizeVal.textContent = `${settings.chatAvatarSize}px`;
+
+    panelRefs.chatTwoLineSwitch.setAttribute('aria-checked', String(settings.chatTwoLine));
+    panelRefs.chatTwoLineVal.textContent = settings.chatTwoLine ? '2行' : '1行';
+
+    panelRefs.chatShowTimeSwitch.setAttribute('aria-checked', String(settings.chatShowTime));
+    panelRefs.chatShowTimeVal.textContent = settings.chatShowTime ? '表示' : '非表示';
+
+    panelRefs.chatShowAuthorSwitch.setAttribute('aria-checked', String(settings.chatShowAuthor));
+    panelRefs.chatShowAuthorVal.textContent = settings.chatShowAuthor ? '表示' : '非表示';
+
+    panelRefs.chatTimeFontSizeRange.value = String(settings.chatTimeFontSize);
+    panelRefs.chatTimeFontSizeVal.textContent = `${settings.chatTimeFontSize}px`;
+
+    panelRefs.chatAuthorFontSizeRange.value = String(settings.chatAuthorFontSize);
+    panelRefs.chatAuthorFontSizeVal.textContent = `${settings.chatAuthorFontSize}px`;
+
+    panelRefs.chatMessageFontSizeRange.value = String(settings.chatMessageFontSize);
+    panelRefs.chatMessageFontSizeVal.textContent = `${settings.chatMessageFontSize}px`;
+
+    panelRefs.chatRowPaddingYRange.value = String(settings.chatRowPaddingY);
+    panelRefs.chatRowPaddingYVal.textContent = `${settings.chatRowPaddingY}px`;
+
+    panelRefs.chatRowPaddingXRange.value = String(settings.chatRowPaddingX);
+    panelRefs.chatRowPaddingXVal.textContent = `${settings.chatRowPaddingX}px`;
+
+    panelRefs.chatAvatarGapRange.value = String(settings.chatAvatarGap);
+    panelRefs.chatAvatarGapVal.textContent = `${settings.chatAvatarGap}px`;
+
+    panelRefs.chatLineHeightRange.value = String(settings.chatLineHeight);
+    panelRefs.chatLineHeightVal.textContent = `${settings.chatLineHeight.toFixed(2)}`;
   }
 
   function buildCustomSettingsPanel({ isModal = false, onClose = null } = {}) {
@@ -92,7 +156,7 @@ export function createSettingsPanelController({
     // Header matching native YouTube sub-panels (Quality / Playback speed) or modal dialog
     const headerTitle = el('span', {
       className: 'ytp-panel-title',
-      textContent: 'コメント流し設定',
+      textContent: 'コメント流し・軽量化',
     });
     let header;
     if (isModal) {
@@ -437,7 +501,386 @@ export function createSettingsPanelController({
     });
     const actionsRow = el('div', { className: 'ytfc-actions' }, [testBtn, resetBtn]);
 
-    const body = el('div', { className: 'ytfc-panel-body' }, [
+    // ---- Lightweighting Optimizer Tab ----
+    function buildOptimizerSwitchRow(key, label, desc) {
+      const valEl = el('span', { className: 'ytfc-val' });
+      const switchEl = el('button', {
+        type: 'button',
+        role: 'switch',
+        className: 'ytfc-switch',
+        'aria-label': label,
+        'aria-checked': String(settings[key]),
+        onClick: (e) => {
+          e.stopPropagation();
+          updateSettings({ [key]: !getSettings()[key] }, { refreshPanel: true });
+        },
+      });
+      const row = el('div', { className: 'ytfc-opt-item' }, [
+        el('div', { className: 'ytfc-row-inline' }, [
+          el('div', { className: 'ytfc-label', style: { gap: '8px' } }, [label, valEl]),
+          switchEl,
+        ]),
+        el('div', { className: 'ytfc-opt-desc', textContent: desc }),
+      ]);
+      return { row, switchEl, valEl };
+    }
+
+    const optVirtualChat = buildOptimizerSwitchRow(
+      'optVirtualChat',
+      '軽量バーチャルチャット',
+      'Polymer チャット描画を停止し、バーチャルスクロール独自チャットに置換＋弾幕へ直接連携します（切替時にチャット欄のみ自動で切り替わります）。',
+    );
+    const optCpuTamer = buildOptimizerSwitchRow(
+      'optCpuTamer',
+      'CPU タイマー最適化',
+      'YouTube 全体の setTimeout / setInterval を描画フレーム（rAF）へ統合し、バックグラウンドタブの負荷を大幅に抑制します。',
+    );
+    const optResourceLocks = buildOptimizerSwitchRow(
+      'optResourceLocks',
+      'リソースロック解除',
+      'Web Locks の保持を回避し、非アクティブ時に待機 IndexedDB を閉じてブラウザのタブスリープを有効化します。',
+    );
+    const optRenderLite = buildOptimizerSwitchRow(
+      'optRenderLite',
+      '描画・メモリ軽量化',
+      'アンビエント（背景発光）描画停止・画面外コメント/関連動画の遅延描画・視聴者数アニメ停止・背景タブのアニメ凍結を行います。',
+    );
+    const optDisableTicker = buildOptimizerSwitchRow(
+      'optDisableTicker',
+      'スパチャティッカー停止',
+      'チャット上部に固定されるスパチャ・メンシの進行バー再描画ループを停止し、スパチャ発生時の CPU 上昇を抑えます（本文はチャット欄へ表示）。',
+    );
+
+    // ---- Chat Design Tab ----
+    const chatFontSelect = el(
+      'select',
+      {
+        className: 'ytfc-select',
+        'aria-label': 'チャットのフォントプリセット',
+        onChange: (e) => {
+          updateSettings({ chatFontPreset: e.target.value }, { refreshPanel: true });
+        },
+      },
+      FONT_PRESETS.map((p) => el('option', { value: p.id, textContent: p.label })),
+    );
+    const chatCustomFontInput = el('input', {
+      type: 'text',
+      className: 'ytfc-text-input',
+      placeholder: '任意のフォント名（空欄でプリセット適用）',
+      'aria-label': 'チャットの任意のフォント名',
+      onKeydown: stopHotkeyPropagation,
+      onKeyup: stopHotkeyPropagation,
+      onKeypress: stopHotkeyPropagation,
+      onInput: (e) => {
+        updateSettings({ chatCustomFont: e.target.value });
+      },
+    });
+    const chatFontRow = el('div', { className: 'ytfc-row' }, [
+      el('div', { className: 'ytfc-label', textContent: 'フォント' }),
+      chatFontSelect,
+      chatCustomFontInput,
+    ]);
+
+    const chatTwoLineVal = el('span', { className: 'ytfc-val' });
+    const chatTwoLineSwitch = el('button', {
+      type: 'button',
+      role: 'switch',
+      className: 'ytfc-switch',
+      'aria-label': 'チャットを2行表示にする',
+      'aria-checked': String(settings.chatTwoLine),
+      onClick: (e) => {
+        e.stopPropagation();
+        updateSettings({ chatTwoLine: !getSettings().chatTwoLine }, { refreshPanel: true });
+      },
+    });
+    const chatTwoLineRow = el('div', { className: 'ytfc-opt-item' }, [
+      el('div', { className: 'ytfc-row-inline' }, [
+        el('div', { className: 'ytfc-label', style: { gap: '8px' } }, [
+          '2行レイアウト',
+          chatTwoLineVal,
+        ]),
+        chatTwoLineSwitch,
+      ]),
+      el('div', {
+        className: 'ytfc-opt-desc',
+        textContent: '1行目に時間とユーザー名、2行目にチャット本文を表示します。',
+      }),
+    ]);
+
+    const chatShowAvatarsVal = el('span', { className: 'ytfc-val' });
+    const chatShowAvatarsSwitch = el('button', {
+      type: 'button',
+      role: 'switch',
+      className: 'ytfc-switch',
+      'aria-label': 'ユーザーアイコンを表示',
+      'aria-checked': String(!settings.optHideChatAvatars),
+      onClick: (e) => {
+        e.stopPropagation();
+        updateSettings(
+          { optHideChatAvatars: !getSettings().optHideChatAvatars },
+          { refreshPanel: true },
+        );
+      },
+    });
+    const chatShowAvatarsRow = el('div', { className: 'ytfc-row-inline' }, [
+      el('div', { className: 'ytfc-label', style: { gap: '8px' } }, [
+        'アイコンを表示',
+        chatShowAvatarsVal,
+      ]),
+      chatShowAvatarsSwitch,
+    ]);
+
+    const chatAvatarSizeVal = el('span', { className: 'ytfc-val' });
+    const chatAvatarSizeRange = el('input', {
+      type: 'range',
+      className: 'ytfc-range',
+      min: '14',
+      max: '40',
+      step: '2',
+      'aria-label': 'アイコンサイズ',
+      onInput: (e) => {
+        updateSettings({ chatAvatarSize: Number(e.target.value) }, { refreshPanel: true });
+      },
+    });
+    const chatAvatarSizeRow = el('div', { className: 'ytfc-row' }, [
+      el('div', { className: 'ytfc-label' }, ['アイコンサイズ', chatAvatarSizeVal]),
+      chatAvatarSizeRange,
+    ]);
+
+    const chatShowTimeVal = el('span', { className: 'ytfc-val' });
+    const chatShowTimeSwitch = el('button', {
+      type: 'button',
+      role: 'switch',
+      className: 'ytfc-switch',
+      'aria-label': '時間を表示',
+      'aria-checked': String(settings.chatShowTime),
+      onClick: (e) => {
+        e.stopPropagation();
+        updateSettings({ chatShowTime: !getSettings().chatShowTime }, { refreshPanel: true });
+      },
+    });
+    const chatShowTimeRow = el('div', { className: 'ytfc-row-inline' }, [
+      el('div', { className: 'ytfc-label', style: { gap: '8px' } }, [
+        '時間を表示',
+        chatShowTimeVal,
+      ]),
+      chatShowTimeSwitch,
+    ]);
+
+    const chatShowAuthorVal = el('span', { className: 'ytfc-val' });
+    const chatShowAuthorSwitch = el('button', {
+      type: 'button',
+      role: 'switch',
+      className: 'ytfc-switch',
+      'aria-label': 'ユーザー名を表示',
+      'aria-checked': String(settings.chatShowAuthor),
+      onClick: (e) => {
+        e.stopPropagation();
+        updateSettings({ chatShowAuthor: !getSettings().chatShowAuthor }, { refreshPanel: true });
+      },
+    });
+    const chatShowAuthorRow = el('div', { className: 'ytfc-row-inline' }, [
+      el('div', { className: 'ytfc-label', style: { gap: '8px' } }, [
+        'ユーザー名を表示',
+        chatShowAuthorVal,
+      ]),
+      chatShowAuthorSwitch,
+    ]);
+
+    const chatTimeFontSizeVal = el('span', { className: 'ytfc-val' });
+    const chatTimeFontSizeRange = el('input', {
+      type: 'range',
+      className: 'ytfc-range',
+      min: '9',
+      max: '20',
+      step: '1',
+      'aria-label': '時間の文字サイズ',
+      onInput: (e) => {
+        updateSettings({ chatTimeFontSize: Number(e.target.value) }, { refreshPanel: true });
+      },
+    });
+    const chatTimeFontSizeRow = el('div', { className: 'ytfc-row' }, [
+      el('div', { className: 'ytfc-label' }, ['時間のフォントサイズ', chatTimeFontSizeVal]),
+      chatTimeFontSizeRange,
+    ]);
+
+    const chatAuthorFontSizeVal = el('span', { className: 'ytfc-val' });
+    const chatAuthorFontSizeRange = el('input', {
+      type: 'range',
+      className: 'ytfc-range',
+      min: '10',
+      max: '24',
+      step: '1',
+      'aria-label': 'ユーザー名の文字サイズ',
+      onInput: (e) => {
+        updateSettings({ chatAuthorFontSize: Number(e.target.value) }, { refreshPanel: true });
+      },
+    });
+    const chatAuthorFontSizeRow = el('div', { className: 'ytfc-row' }, [
+      el('div', { className: 'ytfc-label' }, ['ユーザー名のフォントサイズ', chatAuthorFontSizeVal]),
+      chatAuthorFontSizeRange,
+    ]);
+
+    const chatMessageFontSizeVal = el('span', { className: 'ytfc-val' });
+    const chatMessageFontSizeRange = el('input', {
+      type: 'range',
+      className: 'ytfc-range',
+      min: '10',
+      max: '28',
+      step: '1',
+      'aria-label': 'チャット本文の文字サイズ',
+      onInput: (e) => {
+        updateSettings({ chatMessageFontSize: Number(e.target.value) }, { refreshPanel: true });
+      },
+    });
+    const chatMessageFontSizeRow = el('div', { className: 'ytfc-row' }, [
+      el('div', { className: 'ytfc-label' }, [
+        'チャット本文のフォントサイズ',
+        chatMessageFontSizeVal,
+      ]),
+      chatMessageFontSizeRange,
+    ]);
+
+    const chatRowPaddingYVal = el('span', { className: 'ytfc-val' });
+    const chatRowPaddingYRange = el('input', {
+      type: 'range',
+      className: 'ytfc-range',
+      min: '0',
+      max: '10',
+      step: '1',
+      'aria-label': '行の上下余白',
+      onInput: (e) => {
+        updateSettings({ chatRowPaddingY: Number(e.target.value) }, { refreshPanel: true });
+      },
+    });
+    const chatRowPaddingYRow = el('div', { className: 'ytfc-row' }, [
+      el('div', { className: 'ytfc-label' }, ['行の上下余白（詰め具合）', chatRowPaddingYVal]),
+      chatRowPaddingYRange,
+    ]);
+
+    const chatRowPaddingXVal = el('span', { className: 'ytfc-val' });
+    const chatRowPaddingXRange = el('input', {
+      type: 'range',
+      className: 'ytfc-range',
+      min: '4',
+      max: '20',
+      step: '1',
+      'aria-label': '左右の余白',
+      onInput: (e) => {
+        updateSettings({ chatRowPaddingX: Number(e.target.value) }, { refreshPanel: true });
+      },
+    });
+    const chatRowPaddingXRow = el('div', { className: 'ytfc-row' }, [
+      el('div', { className: 'ytfc-label' }, ['左右の余白', chatRowPaddingXVal]),
+      chatRowPaddingXRange,
+    ]);
+
+    const chatAvatarGapVal = el('span', { className: 'ytfc-val' });
+    const chatAvatarGapRange = el('input', {
+      type: 'range',
+      className: 'ytfc-range',
+      min: '2',
+      max: '14',
+      step: '1',
+      'aria-label': 'アイコンとテキストの間隔',
+      onInput: (e) => {
+        updateSettings({ chatAvatarGap: Number(e.target.value) }, { refreshPanel: true });
+      },
+    });
+    const chatAvatarGapRow = el('div', { className: 'ytfc-row' }, [
+      el('div', { className: 'ytfc-label' }, ['アイコンとテキストの間隔', chatAvatarGapVal]),
+      chatAvatarGapRange,
+    ]);
+
+    const chatLineHeightVal = el('span', { className: 'ytfc-val' });
+    const chatLineHeightRange = el('input', {
+      type: 'range',
+      className: 'ytfc-range',
+      min: '1.05',
+      max: '1.6',
+      step: '0.05',
+      'aria-label': '行間',
+      onInput: (e) => {
+        updateSettings({ chatLineHeight: Number(e.target.value) }, { refreshPanel: true });
+      },
+    });
+    const chatLineHeightRow = el('div', { className: 'ytfc-row' }, [
+      el('div', { className: 'ytfc-label' }, ['テキストの行間', chatLineHeightVal]),
+      chatLineHeightRange,
+    ]);
+
+    const chatDesignResetBtn = el('button', {
+      type: 'button',
+      className: 'ytfc-btn',
+      textContent: 'チャットデザインを初期化',
+      onClick: (e) => {
+        e.stopPropagation();
+        updateSettings(
+          {
+            chatFontPreset: DEFAULT_SETTINGS.chatFontPreset,
+            chatCustomFont: DEFAULT_SETTINGS.chatCustomFont,
+            optHideChatAvatars: DEFAULT_SETTINGS.optHideChatAvatars,
+            chatAvatarSize: DEFAULT_SETTINGS.chatAvatarSize,
+            chatTwoLine: DEFAULT_SETTINGS.chatTwoLine,
+            chatShowTime: DEFAULT_SETTINGS.chatShowTime,
+            chatShowAuthor: DEFAULT_SETTINGS.chatShowAuthor,
+            chatTimeFontSize: DEFAULT_SETTINGS.chatTimeFontSize,
+            chatAuthorFontSize: DEFAULT_SETTINGS.chatAuthorFontSize,
+            chatMessageFontSize: DEFAULT_SETTINGS.chatMessageFontSize,
+            chatRowPaddingY: DEFAULT_SETTINGS.chatRowPaddingY,
+            chatRowPaddingX: DEFAULT_SETTINGS.chatRowPaddingX,
+            chatAvatarGap: DEFAULT_SETTINGS.chatAvatarGap,
+            chatLineHeight: DEFAULT_SETTINGS.chatLineHeight,
+          },
+          { refreshPanel: true },
+        );
+      },
+    });
+
+    const optAllOnBtn = el('button', {
+      type: 'button',
+      className: 'ytfc-btn',
+      textContent: '軽量化をすべて ON',
+      onClick: (e) => {
+        e.stopPropagation();
+        updateSettings(
+          {
+            optVirtualChat: true,
+            optCpuTamer: true,
+            optResourceLocks: true,
+            optRenderLite: true,
+            optDisableTicker: true,
+          },
+          { refreshPanel: true },
+        );
+      },
+    });
+    const optAllOffBtn = el('button', {
+      type: 'button',
+      className: 'ytfc-btn',
+      textContent: '軽量化をすべて OFF',
+      onClick: (e) => {
+        e.stopPropagation();
+        updateSettings(
+          {
+            optVirtualChat: false,
+            optCpuTamer: false,
+            optResourceLocks: false,
+            optRenderLite: false,
+            optDisableTicker: false,
+          },
+          { refreshPanel: true },
+        );
+      },
+    });
+
+    const optNote = el('div', {
+      className: 'ytfc-opt-note',
+      textContent:
+        '※ 軽量化エンジンは YouTube 全体（視聴・チャット・背景タブ・Holodex 埋め込み）に適用されます。バーチャルチャット切替時はチャット欄のみ自動で再読込します（動画再生は中断されません）。',
+    });
+
+    const flowPane = el('div', { className: 'ytfc-tab-pane', role: 'tabpanel' }, [
       enabledRow,
       superChatRow,
       membershipRow,
@@ -453,11 +896,92 @@ export function createSettingsPanelController({
       actionsRow,
     ]);
 
+    const chatPane = el('div', { className: 'ytfc-tab-pane', role: 'tabpanel', hidden: '' }, [
+      chatFontRow,
+      chatTwoLineRow,
+      chatShowAvatarsRow,
+      chatAvatarSizeRow,
+      chatShowTimeRow,
+      chatShowAuthorRow,
+      chatTimeFontSizeRow,
+      chatAuthorFontSizeRow,
+      chatMessageFontSizeRow,
+      chatRowPaddingYRow,
+      chatRowPaddingXRow,
+      chatAvatarGapRow,
+      chatLineHeightRow,
+      el('div', { className: 'ytfc-actions' }, [chatDesignResetBtn]),
+    ]);
+
+    const optPane = el('div', { className: 'ytfc-tab-pane', role: 'tabpanel', hidden: '' }, [
+      optVirtualChat.row,
+      optDisableTicker.row,
+      optCpuTamer.row,
+      optResourceLocks.row,
+      optRenderLite.row,
+      optNote,
+      el('div', { className: 'ytfc-actions' }, [optAllOnBtn, optAllOffBtn]),
+    ]);
+
+    let activeTab = 'flow';
+    function selectTab(nextTab) {
+      activeTab = nextTab === 'chat' || nextTab === 'opt' ? nextTab : 'flow';
+      flowTabBtn.setAttribute('aria-selected', String(activeTab === 'flow'));
+      chatTabBtn.setAttribute('aria-selected', String(activeTab === 'chat'));
+      optTabBtn.setAttribute('aria-selected', String(activeTab === 'opt'));
+      flowPane.hidden = activeTab !== 'flow';
+      chatPane.hidden = activeTab !== 'chat';
+      optPane.hidden = activeTab !== 'opt';
+      body.scrollTop = 0;
+    }
+
+    const flowTabBtn = el('button', {
+      type: 'button',
+      role: 'tab',
+      className: 'ytfc-tab-btn',
+      'aria-selected': 'true',
+      textContent: 'コメント流し',
+      onClick: (e) => {
+        e.stopPropagation();
+        selectTab('flow');
+      },
+    });
+    const chatTabBtn = el('button', {
+      type: 'button',
+      role: 'tab',
+      className: 'ytfc-tab-btn',
+      'aria-selected': 'false',
+      textContent: 'チャット',
+      onClick: (e) => {
+        e.stopPropagation();
+        selectTab('chat');
+      },
+    });
+    const optTabBtn = el('button', {
+      type: 'button',
+      role: 'tab',
+      className: 'ytfc-tab-btn',
+      'aria-selected': 'false',
+      textContent: '軽量化',
+      onClick: (e) => {
+        e.stopPropagation();
+        selectTab('opt');
+      },
+    });
+    const tabsBar = el('div', { className: 'ytfc-tabs', role: 'tablist' }, [
+      flowTabBtn,
+      chatTabBtn,
+      optTabBtn,
+    ]);
+
+    const body = el('div', { className: 'ytfc-panel-body' }, [flowPane, chatPane, optPane]);
+
     // Prevent clicks inside our panel from bubbling to YouTube's popup close handlers
     panel.addEventListener('click', (e) => e.stopPropagation());
     panel.addEventListener('mousedown', (e) => e.stopPropagation());
 
     panel.appendChild(header);
+    panel.appendChild(tabsBar);
     panel.appendChild(body);
 
     Object.assign(panelRefs, {
@@ -488,6 +1012,42 @@ export function createSettingsPanelController({
       durationRange,
       durationVal,
       areaSelect,
+      optVirtualChatSwitch: optVirtualChat.switchEl,
+      optVirtualChatVal: optVirtualChat.valEl,
+      optCpuTamerSwitch: optCpuTamer.switchEl,
+      optCpuTamerVal: optCpuTamer.valEl,
+      optResourceLocksSwitch: optResourceLocks.switchEl,
+      optResourceLocksVal: optResourceLocks.valEl,
+      optRenderLiteSwitch: optRenderLite.switchEl,
+      optRenderLiteVal: optRenderLite.valEl,
+      optDisableTickerSwitch: optDisableTicker.switchEl,
+      optDisableTickerVal: optDisableTicker.valEl,
+      chatFontSelect,
+      chatCustomFontInput,
+      chatTwoLineSwitch,
+      chatTwoLineVal,
+      chatShowAvatarsSwitch,
+      chatShowAvatarsVal,
+      chatAvatarSizeRange,
+      chatAvatarSizeVal,
+      chatShowTimeSwitch,
+      chatShowTimeVal,
+      chatShowAuthorSwitch,
+      chatShowAuthorVal,
+      chatTimeFontSizeRange,
+      chatTimeFontSizeVal,
+      chatAuthorFontSizeRange,
+      chatAuthorFontSizeVal,
+      chatMessageFontSizeRange,
+      chatMessageFontSizeVal,
+      chatRowPaddingYRange,
+      chatRowPaddingYVal,
+      chatRowPaddingXRange,
+      chatRowPaddingXVal,
+      chatAvatarGapRange,
+      chatAvatarGapVal,
+      chatLineHeightRange,
+      chatLineHeightVal,
     });
 
     syncSettingsPanelUI();

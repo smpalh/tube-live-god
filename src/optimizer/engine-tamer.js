@@ -1,0 +1,276 @@
+// ---------------------------------------------------------------------------
+// Optimizer 3: Render & Memory Optimizer (Ambient Mode Kill, Offscreen Defer,
+// Image Decoding Relief & SPA Preview Media Cleanup)
+// ---------------------------------------------------------------------------
+// Inspired by YouTube JS Engine Tamer & RM3, using stable Web Platform hooks
+// instead of fragile minified-symbol patching.
+
+import renderLiteCss from '../styles/render-lite.css?raw';
+import { nativeClearInterval, nativeSetInterval } from './page-env.js';
+
+const RENDER_LITE_STYLE_ID = 'ytfc-render-lite-styles';
+const RENDER_LITE_CLASS = 'ytfc-render-lite';
+const HIDE_TICKER_CLASS = 'ytfc-hide-ticker';
+const TAB_HIDDEN_CLASS = 'ytfc-tab-hidden';
+const MEMORY_SWEEP_INTERVAL_MS = 15000;
+const MAX_TICKER_ITEMS = 12;
+
+function isCinematicsCanvas(canvas) {
+  if (!canvas || typeof canvas !== 'object') return false;
+  try {
+    if (canvas.classList && canvas.classList.contains('ytp-cinematics-canvas')) {
+      return true;
+    }
+    if (
+      typeof canvas.closest === 'function' &&
+      canvas.closest('#cinematics, #cinematics-container')
+    ) {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+/**
+ * Installs lightweight rendering CSS, Ambient Mode canvas draw short-circuiting,
+ * background animation suspension, and periodic safe DOM/media memory hygiene.
+ */
+export function installRenderLiteOptimizer(
+  targetWin,
+  { enabled = true, disableTicker = true } = {},
+) {
+  if (!targetWin || !targetWin.document) {
+    return {
+      setEnabled() {},
+      setDisableTicker() {},
+      runMemorySweep() {},
+      getStats: () => ({ enabled: false, skippedCanvasDraws: 0 }),
+      uninstall() {},
+    };
+  }
+
+  if (targetWin.__ytfcRenderLiteController) {
+    targetWin.__ytfcRenderLiteController.setEnabled(enabled);
+    targetWin.__ytfcRenderLiteController.setDisableTicker(disableTicker);
+    return targetWin.__ytfcRenderLiteController;
+  }
+
+  const doc = targetWin.document;
+  let isEnabled = Boolean(enabled);
+  let isTickerDisabled = Boolean(disableTicker);
+  let skippedCanvasDraws = 0;
+  let sweepTimerId = null;
+
+  function ensureStyleInjected() {
+    if (!doc.documentElement) return;
+    if (doc.getElementById(RENDER_LITE_STYLE_ID)) return;
+    try {
+      const styleEl = doc.createElement('style');
+      styleEl.id = RENDER_LITE_STYLE_ID;
+      styleEl.textContent = renderLiteCss;
+      (doc.head || doc.documentElement).appendChild(styleEl);
+    } catch {
+      // ignore if DOM not yet ready
+    }
+  }
+
+  function syncRootClasses() {
+    const root = doc.documentElement;
+    if (!root) return;
+    root.classList.toggle(RENDER_LITE_CLASS, isEnabled);
+    root.classList.toggle(HIDE_TICKER_CLASS, isTickerDisabled);
+    root.classList.toggle(TAB_HIDDEN_CLASS, isEnabled && Boolean(doc.hidden));
+  }
+
+  function clearNativeTickerItems() {
+    if (!isTickerDisabled || !doc.body) return;
+    try {
+      const tickerItems = doc.querySelector('yt-live-chat-ticker-renderer #items');
+      if (tickerItems && tickerItems.children.length > 0) {
+        tickerItems.textContent = '';
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // ---- 1. Short-circuit Ambient Mode (#cinematics) canvas drawImage calls ----
+  // Avoids per-frame GPU video->canvas copies & blur passes completely.
+  let origDrawImage = null;
+  const ctx2dProto =
+    targetWin.CanvasRenderingContext2D && targetWin.CanvasRenderingContext2D.prototype;
+
+  if (ctx2dProto && typeof ctx2dProto.drawImage === 'function') {
+    origDrawImage = ctx2dProto.drawImage;
+    try {
+      ctx2dProto.drawImage = function patchedDrawImage(...args) {
+        if (isEnabled && this && isCinematicsCanvas(this.canvas)) {
+          skippedCanvasDraws++;
+          return;
+        }
+        return origDrawImage.apply(this, args);
+      };
+    } catch {
+      origDrawImage = null;
+    }
+  }
+
+  // ---- 2. Safe Memory Hygiene (lazy offscreen thumbnails, release preview videos, cap ticker) ----
+  function runMemorySweep() {
+    if (!isEnabled || !doc.body) return;
+
+    try {
+      // Encourage async decoding & lazy loading on below-the-fold thumbnail images
+      const imgs = doc.querySelectorAll(
+        '#related img:not([decoding="async"]), #comments img:not([decoding="async"]), ytd-thumbnail img:not([decoding="async"])',
+      );
+      for (let i = 0; i < imgs.length; i++) {
+        const img = imgs[i];
+        img.decoding = 'async';
+        if (!img.getAttribute('loading')) {
+          img.setAttribute('loading', 'lazy');
+        }
+      }
+
+      // Clear or cap ticker items in /live_chat to prevent Polymer ticker timer/repaint CPU spikes
+      const tickerItems = doc.querySelector('yt-live-chat-ticker-renderer #items');
+      if (tickerItems) {
+        if (isTickerDisabled) {
+          if (tickerItems.children.length > 0) {
+            tickerItems.textContent = '';
+          }
+        } else if (tickerItems.children.length > MAX_TICKER_ITEMS) {
+          while (tickerItems.children.length > MAX_TICKER_ITEMS) {
+            tickerItems.lastElementChild?.remove();
+          }
+        }
+      }
+    } catch {
+      // ignore DOM edge cases
+    }
+  }
+
+  function releasePreviewVideos() {
+    if (!isEnabled || !doc.body) return;
+    try {
+      const previews = doc.querySelectorAll('ytd-video-preview video');
+      for (let i = 0; i < previews.length; i++) {
+        const v = previews[i];
+        if (!v.paused) v.pause();
+        v.removeAttribute('src');
+        v.load();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const onVisibilityChange = () => {
+    syncRootClasses();
+    if (isEnabled && doc.hidden) {
+      releasePreviewVideos();
+    }
+  };
+
+  const onDomReady = () => {
+    ensureStyleInjected();
+    syncRootClasses();
+    runMemorySweep();
+  };
+
+  const onNavigateFinish = () => {
+    if (!isEnabled) return;
+    releasePreviewVideos();
+    runMemorySweep();
+  };
+
+  if (doc.documentElement) {
+    ensureStyleInjected();
+    syncRootClasses();
+  }
+  if (doc.readyState === 'loading') {
+    doc.addEventListener('DOMContentLoaded', onDomReady, { once: true });
+  }
+  doc.addEventListener('visibilitychange', onVisibilityChange, { passive: true });
+  if (typeof targetWin.addEventListener === 'function') {
+    targetWin.addEventListener('yt-navigate-finish', onNavigateFinish, { passive: true });
+  }
+
+  function syncSweepTimer() {
+    if (isEnabled && sweepTimerId === null) {
+      sweepTimerId = nativeSetInterval(() => {
+        if (!doc.hidden) {
+          runMemorySweep();
+        }
+      }, MEMORY_SWEEP_INTERVAL_MS);
+    } else if (!isEnabled && sweepTimerId !== null) {
+      nativeClearInterval(sweepTimerId);
+      sweepTimerId = null;
+    }
+  }
+  syncSweepTimer();
+
+  const controller = {
+    setEnabled(next) {
+      isEnabled = Boolean(next);
+      ensureStyleInjected();
+      syncRootClasses();
+      syncSweepTimer();
+      if (isEnabled) {
+        runMemorySweep();
+      }
+    },
+    setDisableTicker(next) {
+      isTickerDisabled = Boolean(next);
+      ensureStyleInjected();
+      syncRootClasses();
+      if (isTickerDisabled) {
+        clearNativeTickerItems();
+      }
+    },
+    runMemorySweep,
+    getStats() {
+      return {
+        enabled: isEnabled,
+        skippedCanvasDraws,
+      };
+    },
+    uninstall() {
+      if (sweepTimerId !== null) {
+        nativeClearInterval(sweepTimerId);
+        sweepTimerId = null;
+      }
+      doc.removeEventListener('visibilitychange', onVisibilityChange);
+      if (typeof targetWin.removeEventListener === 'function') {
+        targetWin.removeEventListener('yt-navigate-finish', onNavigateFinish);
+      }
+      if (ctx2dProto && origDrawImage) {
+        try {
+          ctx2dProto.drawImage = origDrawImage;
+        } catch {
+          // ignore
+        }
+      }
+      const root = doc.documentElement;
+      if (root) {
+        root.classList.remove(RENDER_LITE_CLASS, HIDE_TICKER_CLASS, TAB_HIDDEN_CLASS);
+      }
+      doc.getElementById(RENDER_LITE_STYLE_ID)?.remove();
+      try {
+        delete targetWin.__ytfcRenderLiteController;
+      } catch {
+        // ignore
+      }
+    },
+  };
+
+  try {
+    targetWin.__ytfcRenderLiteController = controller;
+  } catch {
+    // ignore
+  }
+
+  return controller;
+}

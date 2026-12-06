@@ -1,8 +1,21 @@
-# YouTube Flow Chat (Niconico Style)
+# YouTube Live God (Lightweight Engine + Flow Chat)
 
-YouTube ライブおよびアーカイブのチャットをニコニコ動画風にプレイヤー上へ流す UserScript です。YouTube Boost Chat・標準チャット・Holodex 埋め込み（チャット非表示時含む）に対応しています。
+YouTube Live の徹底的な軽量化（バーチャルスクロール独自チャット・rAF タイマー統合・リソースロック解除・描画/メモリ最適化）と、ニコニコ動画風のコメント流し（Flow Chat）を **1本の UserScript** に統合したプロジェクトです。Holodex 埋め込み（チャット非表示時含む）にも対応しています。
 
 ビルド・テスト・リント・フォーマットは **Vite+ (`vite-plus`)**（Vite / Rolldown / Vitest / Oxlint / Oxfmt）で一元管理しています。
+
+## 統合された軽量化エンジン（プレイヤー歯車メニューから個別 ON/OFF 可能）
+
+- **軽量バーチャルチャット（`/live_chat`・`/live_chat_replay` 置換）**
+  - `ytInitialData` と InnerTube `fetch`（`get_live_chat` / `get_live_chat_replay` / `send_message`）を `document-start` で横取りし、Polymer 側への重いメッセージ DOM 生成を停止（入力欄・投票・ピン留め・ヘッダーは純正のまま維持）。
+  - 可変高さバーチャルスクロール＋DOM ノードプール＋リングバッファ（最大 400 件）により、コメントが殺到しても表示中の約 20〜35 ノードのみを描画。
+  - パース済みデータを弾幕プレイヤーへ直接転送するゼロコピー連携（DOM MutationObserver 不要）。
+- **CPU タイマー最適化（`cpu-tamer.js`）**
+  - YouTube 全体の `setTimeout` / `setInterval` を `requestAnimationFrame` に統合し、アイドル時ループゼロの最短デッドライン起床で CPU 負荷を削減。バックグラウンドタブ時はさらに省電力スロットリング。
+- **リソースロック解除（`resource-locks.js`）**
+  - `navigator.locks` の常時保持を回避し、非アクティブ時に待機中の `IndexedDB` ハンドルを自動クローズしてブラウザのタブスリープ／メモリセーバーを有効化。
+- **描画・メモリ軽量化（`engine-tamer.js` + `render-lite.css`）**
+  - アンビエントモード（`#cinematics`）の Canvas 描画を停止、ライブ視聴者数・高評価のローリングアニメーション無効化、画面外コメント・関連動画への `content-visibility: auto` 適用、背景タブ時のアニメーション一時停止、サムネイルの非同期デコード化を実施。
 
 ## ディレクトリ構成
 
@@ -10,44 +23,52 @@ YouTube ライブおよびアーカイブのチャットをニコニコ動画風
 .
 ├── vite.config.js                # Vite+ 統合設定（ビルド・Vitest・Oxlint・Oxfmt）
 ├── dist/
-│   └── youtube-flow-chat.user.js # ビルド出力（Tampermonkey 等へ導入するファイル）
+│   └── youtube-flow-chat.user.js # ビルド出力（Tampermonkey 等へ導入する統合ファイル）
 ├── src/
-│   ├── index.js                  # エントリポイント（フレーム種別ルーティング）
-│   ├── userscript-header.txt     # UserScript メタデータヘッダ
+│   ├── index.js                  # document-start 軽量化起動＋フレーム種別ルーティング
+│   ├── userscript-header.txt     # UserScript メタデータヘッダ（@run-at document-start）
+│   ├── optimizer/
+│   │   ├── page-env.js           # unsafeWindow 解決・ネイティブ API スナップショット
+│   │   ├── bootstrap.js          # 全フレーム軽量化モジュール起動・設定ライブ同期
+│   │   ├── cpu-tamer.js          # rAF 統合タイマー・背景タブスロットラー
+│   │   ├── resource-locks.js     # Web Locks 回避・待機 IndexedDB 自動クローズ
+│   │   └── engine-tamer.js       # アンビエント描画停止・メモリ衛生・描画軽量化
+│   ├── chat/
+│   │   ├── chat-data-parser.js   # InnerTube アクション解析・Polymer 向けストリップ
+│   │   ├── chat-interceptor.js   # ytInitialData / fetch インターセプター
+│   │   ├── virtual-chat.js       # 可変高さバーチャルスクロール独自チャット・リプレイ時計
+│   │   ├── dom-parser.js         # フォールバック用 DOM パーサー
+│   │   └── chat-frame.js         # 独自チャット＆弾幕直接連携（OFF 時は標準監視）
+│   ├── embed/
+│   │   ├── innertube-parser.js   # InnerTube レスポンス / Continuation パーサー
+│   │   └── embed-chat-client.js  # Holodex 埋め込み向け InnerTube ライブ/リプレイクライアント
+│   ├── player/
+│   │   ├── metrics-cache.js      # Canvas 幅キャッシュ・絵文字キャッシュ・DOM プール
+│   │   ├── comment-builder.js    # コメント DOM 生成・Unicode 絵文字分割
+│   │   ├── danmaku-engine.js     # WAAPI 弾幕エンジン・レーン計算・デモ表示
+│   │   ├── settings-panel.js     # 設定パネル UI（「コメント流し」「軽量化エンジン」2タブ）
+│   │   ├── player-ui.js          # トグルボタン・歯車メニュー・埋め込みモーダル統合
+│   │   └── player-frame.js       # プレイヤー全体のライフサイクル・再生同期管理
 │   ├── shared/
 │   │   ├── constants.js          # 定数・プリセット・デフォルト設定
 │   │   ├── dom.js                # Trusted-Types 対応 DOM ヘルパー・SVG アイコン
 │   │   ├── settings.js           # 設定サニタイズ・GM 永続化・フォント/影 CSS 生成
 │   │   └── utils.js              # 汎用ユーティリティ（URL/JSON/Runs/Holodex 判定）
-│   ├── styles/
-│   │   ├── overlay.css           # 弾幕オーバーレイ・コメント・スパチャ/メンシ CSS
-│   │   ├── controls.css          # コントロールバー・歯車メニュー・設定パネル CSS
-│   │   └── inject.js             # スタイル注入ヘルパー（?raw インポート）
-│   ├── chat/
-│   │   ├── dom-parser.js         # Boost Chat / 標準チャットの DOM パーサー
-│   │   └── chat-frame.js         # /live_chat iframe 監視とバッチ送信
-│   ├── embed/
-│   │   ├── innertube-parser.js   # InnerTube レスポンス / Continuation パーサー
-│   │   └── embed-chat-client.js  # Holodex 埋め込み向け InnerTube ライブ/リプレイクライアント
-│   └── player/
-│       ├── metrics-cache.js      # Canvas 幅キャッシュ・絵文字キャッシュ・DOM プール
-│       ├── comment-builder.js    # コメント DOM 生成・Unicode 絵文字分割
-│       ├── danmaku-engine.js     # WAAPI 弾幕エンジン・レーン計算・デモ表示
-│       ├── settings-panel.js     # 設定パネル UI 構築・同期
-│       ├── player-ui.js          # トグルボタン・歯車メニュー・埋め込みモーダル統合
-│       └── player-frame.js       # プレイヤー全体のライフサイクル・イベント管理
+│   └── styles/
+│       ├── render-lite.css       # 軽量化スタイル（アンビエント無効・content-visibility）
+│       ├── virtual-chat.css      # バーチャルスクロール独自チャット UI CSS
+│       ├── overlay.css           # 弾幕オーバーレイ・コメント・スパチャ/メンシ CSS
+│       ├── controls.css          # コントロールバー・歯車メニュー・設定パネル CSS
+│       └── inject.js             # スタイル注入ヘルパー（?raw インポート）
 └── test/
-    └── core.test.js              # Vitest ユニットテスト（vite-plus/test）
+    ├── core.test.js              # 既存コア機能のユニットテスト
+    └── optimizer.test.js         # 軽量化エンジン・バーチャルチャットのユニットテスト
 ```
 
 ## 開発・ビルド手順
 
-初回のみ依存パッケージをインストールします。
-
 ```bash
 npm install
-# または Vite+ CLI が入っている場合:
-vp install
 ```
 
 ### コマンド一覧
@@ -55,9 +76,6 @@ vp install
 - `npm run build` / `vp build` — `src/` から `dist/youtube-flow-chat.user.js` をビルドします。
 - `npm run watch` / `vp build --watch` — `src/` の変更を監視して自動ビルドします。
 - `npm test` / `vp test run` — Vitest でユニットテストを実行します。
-- `npm run test:watch` / `vp test` — Vitest をウォッチモードで実行します。
 - `npm run check` / `vp check` — Oxfmt（フォーマット）と Oxlint（リント）を一括チェックします。
 - `npm run fmt` / `vp fmt` — Oxfmt でコードを自動整形します。
 - `npm run lint` / `vp lint` — Oxlint で静的解析を実行します。
-
-> バージョン番号は `package.json` の `version` から自動的に `dist/youtube-flow-chat.user.js` の `@version` へ反映されます。

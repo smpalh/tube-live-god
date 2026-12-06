@@ -18,7 +18,7 @@ import { createMetricsCache } from './metrics-cache.js';
 import { createPlayerUIController } from './player-ui.js';
 import { createSettingsPanelController } from './settings-panel.js';
 
-export function initPlayerFrame({ isEmbed = false } = {}) {
+export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = null } = {}) {
   let settings = loadSettings();
   // In Holodex embeds (including Multiview), default to OFF and keep ON/OFF independent per iframe window
   // while continuing to share visual/filter settings globally.
@@ -40,7 +40,31 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
   let playerHeight = 0;
   let chatFrameWindow = null;
   let lastSentChatActive = null;
+  let lastPlaybackSyncPerf = 0;
   let overlayStyleCache = null;
+  const seenFlowMsgIds = new Set();
+
+  function filterUniqueFlowMessages(batch) {
+    if (!Array.isArray(batch) || batch.length === 0) return [];
+    const out = [];
+    for (let i = 0; i < batch.length; i++) {
+      const msg = batch[i];
+      if (!msg) continue;
+      if (msg.id) {
+        if (seenFlowMsgIds.has(msg.id)) continue;
+        seenFlowMsgIds.add(msg.id);
+        if (seenFlowMsgIds.size > 3000) {
+          let removed = 0;
+          for (const key of seenFlowMsgIds) {
+            seenFlowMsgIds.delete(key);
+            if (++removed >= 1000) break;
+          }
+        }
+      }
+      out.push(msg);
+    }
+    return out;
+  }
 
   const metricsCache = createMetricsCache();
 
@@ -178,7 +202,24 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
   // Settings Update Helper
   // -------------------------------------------------------------------------
 
+  function reloadChatFrameForMode(nextOptVirtualChat) {
+    if (embedChatClient) return;
+    // Prefer postMessage so chat-frame deduplicates reloads; fall back to direct iframe reload
+    if (postToChatFrame({ type: 'CHAT_RELOAD_FOR_MODE', optVirtualChat: nextOptVirtualChat })) {
+      return;
+    }
+    try {
+      const iframe = document.querySelector('iframe#chatframe');
+      if (iframe?.contentWindow) {
+        iframe.contentWindow.location.reload();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   function updateSettings(patch, options = {}) {
+    const prevOptVirtualChat = settings.optVirtualChat;
     const next = sanitizeSettings(Object.assign({}, settings, patch));
     settings = next;
     if (isEmbed) {
@@ -191,6 +232,14 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
     } else {
       persistedEnabled = settings.enabled;
       saveSettings(settings);
+    }
+    if (typeof onOptimizerSettingsChange === 'function') {
+      onOptimizerSettingsChange(settings);
+    }
+    if (prevOptVirtualChat !== settings.optVirtualChat) {
+      reloadChatFrameForMode(settings.optVirtualChat);
+    } else {
+      postToChatFrame({ type: 'CHAT_DESIGN_SYNC', settings });
     }
     applyOverlayStyles();
     playerUI.updateControlIndicators();
@@ -288,6 +337,23 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
     }
   }
 
+  function postPlaybackSync(force = false) {
+    if (embedChatClient || !videoEl) return;
+    const now = performance.now();
+    if (!force && now - lastPlaybackSyncPerf < 1500) return;
+    const currentTimeMs = Math.round((Number(videoEl.currentTime) || 0) * 1000);
+    if (
+      postToChatFrame({
+        type: 'CHAT_PLAYBACK_SYNC',
+        currentTimeMs,
+        playbackRate: videoEl.playbackRate || 1,
+        paused: Boolean(videoEl.paused || videoEl.ended),
+      })
+    ) {
+      lastPlaybackSyncPerf = now;
+    }
+  }
+
   function syncChatFrameState(force = false) {
     if (embedChatClient) {
       embedChatClient.sync();
@@ -300,6 +366,9 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
 
     if (postToChatFrame({ type: 'CHAT_CONTROL', active })) {
       lastSentChatActive = active;
+    }
+    if (force) {
+      postPlaybackSync(true);
     }
   }
 
@@ -361,11 +430,13 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
   function onVideoPause() {
     danmaku.syncPlaybackState();
     syncChatFrameState();
+    postPlaybackSync(true);
   }
 
   function onVideoPlay() {
     danmaku.syncPlaybackState();
     syncChatFrameState();
+    postPlaybackSync(true);
     if (isEmbed && !playerUI.isControlBarButtonConnected()) {
       try {
         playerUI.ensureControlBarButton();
@@ -378,9 +449,15 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
 
   function onVideoRateChange() {
     danmaku.syncPlaybackState();
+    postPlaybackSync(true);
+  }
+
+  function onVideoTimeUpdate() {
+    postPlaybackSync(false);
   }
 
   function onVideoSeeking() {
+    seenFlowMsgIds.clear();
     danmaku.clearAllComments();
     // Suppress replay chat dump for a short window after seek
     danmaku.suppressFor(450);
@@ -391,15 +468,18 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
     danmaku.syncPlaybackState();
     syncChatFrameState();
     notifyChatFrameSeek('seeked');
+    postPlaybackSync(true);
   }
 
   function bindVideoEvents(video) {
     if (videoEl === video) return;
     if (videoEl) {
       videoEl.removeEventListener('pause', onVideoPause);
+      videoEl.removeEventListener('ended', onVideoPause);
       videoEl.removeEventListener('play', onVideoPlay);
       videoEl.removeEventListener('playing', onVideoPlay);
       videoEl.removeEventListener('ratechange', onVideoRateChange);
+      videoEl.removeEventListener('timeupdate', onVideoTimeUpdate);
       videoEl.removeEventListener('seeking', onVideoSeeking);
       videoEl.removeEventListener('seeked', onVideoSeeked);
       if (isEmbed) {
@@ -412,9 +492,11 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
     if (!videoEl) return;
 
     videoEl.addEventListener('pause', onVideoPause);
+    videoEl.addEventListener('ended', onVideoPause);
     videoEl.addEventListener('play', onVideoPlay);
     videoEl.addEventListener('playing', onVideoPlay);
     videoEl.addEventListener('ratechange', onVideoRateChange);
+    videoEl.addEventListener('timeupdate', onVideoTimeUpdate);
     videoEl.addEventListener('seeking', onVideoSeeking);
     videoEl.addEventListener('seeked', onVideoSeeked);
     if (isEmbed) {
@@ -424,6 +506,7 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
     }
     danmaku.syncPlaybackState();
     syncChatFrameState();
+    postPlaybackSync(true);
   }
 
   function stopBootstrapObserver() {
@@ -624,13 +707,19 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
 
       if (data.type === 'CHAT_BATCH' && Array.isArray(data.payload)) {
         ensurePlayerAttached();
-        danmaku.enqueueComments(data.payload, false);
+        const uniqueBatch = filterUniqueFlowMessages(data.payload);
+        if (uniqueBatch.length > 0) {
+          danmaku.enqueueComments(uniqueBatch, false);
+        }
         return;
       }
 
       if (data.type === 'CHAT_MESSAGE' && data.payload) {
         ensurePlayerAttached();
-        danmaku.enqueueComments([data.payload], false);
+        const unique = filterUniqueFlowMessages([data.payload]);
+        if (unique.length > 0) {
+          danmaku.enqueueComments(unique, false);
+        }
       }
     });
   } else {
@@ -673,6 +762,7 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
 
   // Clear stale comments & re-scope observers on YouTube SPA navigation
   window.addEventListener('yt-navigate-finish', () => {
+    seenFlowMsgIds.clear();
     danmaku.clearAllComments();
     chatFrameWindow = null;
     lastSentChatActive = null;

@@ -6,27 +6,175 @@ import { BATCH_FLUSH_INTERVAL_MS, MSG_FLAG, STORAGE_KEY } from '../shared/consta
 import { loadSettings, sanitizeSettings } from '../shared/settings.js';
 import { clamp } from '../shared/utils.js';
 import { parseBoostEntry, parseStandardEntry } from './dom-parser.js';
+import { createVirtualChatController } from './virtual-chat.js';
 
-export function initChatFrame() {
-  // Only send to parent when embedded inside a same-origin YouTube watch/live page
-  if (window.self === window.top) return;
+function isEmbeddedInSameOriginYouTube() {
+  if (window.self === window.top) return false;
   try {
     const chatParams = new URLSearchParams(window.location.search);
     const embedDomain = chatParams.get('embed_domain');
-    if (embedDomain && !/(^|\.)youtube\.com$/i.test(embedDomain)) return;
+    if (embedDomain && !/(^|\.)youtube\.com$/i.test(embedDomain)) return false;
   } catch {
     // ignore
   }
   try {
     const ancestors = window.location.ancestorOrigins;
     if (ancestors && ancestors.length > 0 && ancestors[0] !== window.location.origin) {
-      return;
+      return false;
     }
   } catch {
     // Firefox fallback: ignore if referrer is external
     if (document.referrer && !/^https:\/\/([^/]+\.)?youtube\.com(\/|$)/i.test(document.referrer)) {
-      return;
+      return false;
     }
+  }
+  return true;
+}
+
+export function initChatFrame({ chatInterceptor = null, initialSettings = null } = {}) {
+  const canBridgeToParent = isEmbeddedInSameOriginYouTube();
+  const startSettings = initialSettings || loadSettings();
+  const bootedWithVirtualChat = Boolean(chatInterceptor && chatInterceptor.isActive());
+
+  let reloadingForMode = false;
+  function reloadIfVirtualModeChanged(nextOptVirtualChat) {
+    if (reloadingForMode) return;
+    if (Boolean(nextOptVirtualChat) === bootedWithVirtualChat) return;
+    reloadingForMode = true;
+    try {
+      window.location.reload();
+    } catch {
+      reloadingForMode = false;
+    }
+  }
+
+  // ---- FAST PATH: Virtual-Scroll Lightweight Chat + Zero-Copy Flow Bridge ----
+  if (bootedWithVirtualChat) {
+    let settingsEnabled = startSettings.enabled;
+    let parentActive = true;
+    let frameHidden = document.hidden;
+
+    const shouldSendFlow = () =>
+      canBridgeToParent && settingsEnabled && parentActive && !frameHidden;
+
+    function sendVirtualBatchToParent(batch) {
+      if (!shouldSendFlow() || !batch || batch.length === 0) return;
+      try {
+        window.parent.postMessage(
+          {
+            [MSG_FLAG]: true,
+            type: 'CHAT_BATCH',
+            payload: batch,
+          },
+          window.location.origin,
+        );
+      } catch {
+        // Ignore postMessage failure if parent navigated away
+      }
+    }
+
+    const virtualChat = createVirtualChatController({
+      doc: document,
+      designSettings: startSettings,
+      onFlowMessages: sendVirtualBatchToParent,
+    });
+
+    chatInterceptor.setConsumer((payload) => {
+      virtualChat.handleInterceptedPayload(payload);
+    });
+    virtualChat.start();
+
+    if (canBridgeToParent) {
+      let hasAuthoritativeSync = false;
+      let lastNativeProgressMs = -1;
+
+      window.addEventListener('message', (event) => {
+        if (event.source !== window.parent || event.origin !== window.location.origin) return;
+        const data = event.data;
+        if (!data) return;
+
+        // Our own player <-> chat control channel
+        if (data[MSG_FLAG] === true) {
+          if (data.type === 'CHAT_CONTROL') {
+            parentActive = Boolean(data.active);
+            return;
+          }
+          if (data.type === 'CHAT_SEEK') {
+            virtualChat.handleSeek(data.phase);
+            return;
+          }
+          if (data.type === 'CHAT_PLAYBACK_SYNC') {
+            hasAuthoritativeSync = true;
+            virtualChat.syncPlaybackClock(data);
+            return;
+          }
+          if (data.type === 'CHAT_DESIGN_SYNC' && data.settings) {
+            virtualChat.applyDesignSettings(sanitizeSettings(data.settings));
+            return;
+          }
+          if (data.type === 'CHAT_RELOAD_FOR_MODE') {
+            reloadIfVirtualModeChanged(data.optVirtualChat);
+          }
+          return;
+        }
+
+        // Backup clock sync from YouTube's native watch -> /live_chat_replay progress postMessage
+        // (only used before CHAT_PLAYBACK_SYNC arrives; never overrides authoritative pause state!)
+        if (
+          !hasAuthoritativeSync &&
+          typeof data === 'object' &&
+          typeof data['yt-player-video-progress'] === 'number' &&
+          Number.isFinite(data['yt-player-video-progress'])
+        ) {
+          const progressMs = Math.round(data['yt-player-video-progress'] * 1000);
+          const isStalledOrPaused =
+            lastNativeProgressMs >= 0 && progressMs === lastNativeProgressMs;
+          lastNativeProgressMs = progressMs;
+          virtualChat.syncPlaybackClock({
+            currentTimeMs: progressMs,
+            paused: isStalledOrPaused,
+          });
+        }
+      });
+
+      try {
+        window.parent.postMessage(
+          {
+            [MSG_FLAG]: true,
+            type: 'CHAT_FRAME_READY',
+          },
+          window.location.origin,
+        );
+      } catch {
+        // Ignore if parent unavailable
+      }
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      frameHidden = document.hidden;
+    });
+
+    if (typeof GM_addValueChangeListener === 'function') {
+      GM_addValueChangeListener(STORAGE_KEY, (_name, _oldVal, newVal) => {
+        const next = sanitizeSettings(newVal);
+        settingsEnabled = next.enabled;
+        reloadIfVirtualModeChanged(next.optVirtualChat);
+        virtualChat.applyDesignSettings(next);
+      });
+    }
+
+    return;
+  }
+
+  // ---- FALLBACK PATH: Standard / Boost Chat DOM Observer (when optVirtualChat is OFF) ----
+  if (!canBridgeToParent) {
+    // Still watch for optVirtualChat being turned ON in a popped-out standalone /live_chat window
+    if (typeof GM_addValueChangeListener === 'function') {
+      GM_addValueChangeListener(STORAGE_KEY, (_name, _oldVal, newVal) => {
+        reloadIfVirtualModeChanged(sanitizeSettings(newVal).optVirtualChat);
+      });
+    }
+    return;
   }
 
   let processedNodes = new WeakSet();
@@ -535,6 +683,10 @@ export function initChatFrame() {
       syncActiveState();
       return;
     }
+    if (data.type === 'CHAT_RELOAD_FOR_MODE') {
+      reloadIfVirtualModeChanged(data.optVirtualChat);
+      return;
+    }
     if (data.type === 'CHAT_SEEK') {
       // Clear deduplication cache so seeking back to an earlier timestamp replays comments
       seenIds.clear();
@@ -553,7 +705,9 @@ export function initChatFrame() {
 
   if (typeof GM_addValueChangeListener === 'function') {
     GM_addValueChangeListener(STORAGE_KEY, (_name, _oldVal, newVal) => {
-      settingsEnabled = sanitizeSettings(newVal).enabled;
+      const next = sanitizeSettings(newVal);
+      settingsEnabled = next.enabled;
+      reloadIfVirtualModeChanged(next.optVirtualChat);
       syncActiveState();
     });
   }

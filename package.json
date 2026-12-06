@@ -1,8 +1,8 @@
 {
   "name": "youtube-flow-chat",
-  "version": "2.2.3",
+  "version": "3.0.0",
   "private": true,
-  "description": "Flow YouTube Live / Archive chat messages across the video player like Niconico Douga.",
+  "description": "All-in-one YouTube Live optimizer (virtual-scroll chat, CPU timer tamer, resource lock unholder, render/memory lite) + Niconico-style flowing chat.",
   "type": "module",
   "scripts": {
     "build": "vp build",
