@@ -17,7 +17,7 @@
 // @run-at       document-idle
 // ==/UserScript==
 (function() {
-	//#region src/shared/constants.js
+	// src/shared/constants.js
 	var STORAGE_KEY = "ytfc_settings_v1";
 	var MSG_FLAG = "__ytFlowChat";
 	var MAX_WIDTH_CACHE = 4e3;
@@ -132,8 +132,7 @@
 		duration: 6,
 		displayArea: 100
 	});
-	//#endregion
-	//#region src/shared/utils.js
+	// src/shared/utils.js
 	function clamp(val, min, max) {
 		return Math.min(max, Math.max(min, val));
 	}
@@ -241,8 +240,7 @@
 		}
 		return null;
 	}
-	//#endregion
-	//#region src/shared/settings.js
+	// src/shared/settings.js
 	function sanitizeSettings(raw) {
 		const s = Object.assign({}, DEFAULT_SETTINGS, raw && typeof raw === "object" ? raw : {});
 		s.enabled = Boolean(s.enabled);
@@ -302,8 +300,7 @@
 			`${dropOffset}px ${dropOffset}px ${dropBlur}px ${dropColor}`
 		].join(", ");
 	}
-	//#endregion
-	//#region src/chat/dom-parser.js
+	// src/chat/dom-parser.js
 	function extractRuns(root) {
 		const runs = [];
 		if (!root) return runs;
@@ -506,8 +503,7 @@
 		}
 		return null;
 	}
-	//#endregion
-	//#region src/chat/chat-frame.js
+	// src/chat/chat-frame.js
 	function initChatFrame() {
 		if (window.self === window.top) return;
 		try {
@@ -914,8 +910,7 @@
 		syncActiveState();
 		notifyParentReady();
 	}
-	//#endregion
-	//#region src/embed/innertube-parser.js
+	// src/embed/innertube-parser.js
 	function argbIntToCssColor(val) {
 		if (typeof val !== "number" || !Number.isFinite(val)) return "";
 		const n = val >>> 0;
@@ -1108,8 +1103,7 @@
 		}
 		return result;
 	}
-	//#endregion
-	//#region src/embed/embed-chat-client.js
+	// src/embed/embed-chat-client.js
 	function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActive, onMessages }) {
 		const MAX_SEEN_IDS = 2e3;
 		const seenIds = /* @__PURE__ */ new Set();
@@ -1130,7 +1124,7 @@
 		let pausedAtPerf = 0;
 		let consecutiveErrors = 0;
 		let replayQueue = [];
-		let replayFetchedUntilMs = -Infinity;
+		let replayFetchedUntilMs = -1e400;
 		let replayEnded = false;
 		let replayFetching = false;
 		let replayEmptyStreak = 0;
@@ -1366,7 +1360,7 @@
 			consecutiveErrors = 0;
 			seenIds.clear();
 			replayQueue = [];
-			replayFetchedUntilMs = -Infinity;
+			replayFetchedUntilMs = -1e400;
 			replayEnded = false;
 			replayEmptyStreak = 0;
 			lastReplayVideoMs = -1;
@@ -1397,8 +1391,8 @@
 				enqueueOnNextFrame(items.map((it, idx) => Object.assign({}, it.msg, { delayMs: idx * 90 })), gen);
 				return;
 			}
-			let minTs = Infinity;
-			let maxTs = -Infinity;
+			let minTs = 1e400;
+			let maxTs = -1e400;
 			for (let i = 0; i < items.length; i++) {
 				const ts = items[i].timestampUsec;
 				if (ts > 0) {
@@ -1643,7 +1637,7 @@
 			replayTickId = setInterval(() => tickReplay(gen), 220);
 			if (doInitialSeek) {
 				replayQueue = [];
-				replayFetchedUntilMs = -Infinity;
+				replayFetchedUntilMs = -1e400;
 				replayEnded = false;
 				replayEmptyStreak = 0;
 				fetchReplayChunk(gen, {
@@ -1658,7 +1652,7 @@
 			clearTimersAndAbort();
 			seenIds.clear();
 			replayQueue = [];
-			replayFetchedUntilMs = -Infinity;
+			replayFetchedUntilMs = -1e400;
 			replayEnded = false;
 			replayEmptyStreak = 0;
 			lastReplayVideoMs = offsetMs;
@@ -1781,7 +1775,7 @@
 				clearSliceTimers();
 				if (mode === "replay") {
 					replayQueue = [];
-					replayFetchedUntilMs = -Infinity;
+					replayFetchedUntilMs = -1e400;
 				}
 				return;
 			}
@@ -1813,8 +1807,7 @@
 			destroy
 		};
 	}
-	//#endregion
-	//#region src/shared/dom.js
+	// src/shared/dom.js
 	var SVG_NS = "http://www.w3.org/2000/svg";
 	function el(tag, attrs, children) {
 		const node = document.createElement(tag);
@@ -1850,8 +1843,7 @@
 		}
 		return svg;
 	}
-	//#endregion
-	//#region src/styles/inject.js
+	// src/styles/inject.js
 	var COMBINED_CSS = `/* Danmaku Overlay Container (Compositor-driven WAAPI) */
 #ytfc-overlay {
   position: absolute;
@@ -2414,8 +2406,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 		styleEl.textContent = COMBINED_CSS;
 		(document.head || document.documentElement).appendChild(styleEl);
 	}
-	//#endregion
-	//#region src/player/comment-builder.js
+	// src/player/comment-builder.js
 	var UNICODE_EMOJI_FAST_RE = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]|\u20E3/u;
 	var graphemeSegmenter = typeof Intl !== "undefined" && typeof Intl.Segmenter === "function" ? new Intl.Segmenter(void 0, { granularity: "grapheme" }) : null;
 	function isUnicodeEmojiSegment(seg) {
@@ -2509,8 +2500,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			poolable: false
 		};
 	}
-	//#endregion
-	//#region src/player/danmaku-engine.js
+	// src/player/danmaku-engine.js
 	var PREVIEW_CUSTOM_EMOJI_URI = "data:image/svg+xml;charset=utf-8," + encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 28 28\"><circle cx=\"14\" cy=\"14\" r=\"13\" fill=\"#ffca28\" stroke=\"#222\" stroke-width=\"1.5\"/><circle cx=\"9.5\" cy=\"11.5\" r=\"2\" fill=\"#222\"/><circle cx=\"18.5\" cy=\"11.5\" r=\"2\" fill=\"#222\"/><path d=\"M8.5 16.5c1.5 3 9.5 3 11 0\" fill=\"none\" stroke=\"#222\" stroke-width=\"2\" stroke-linecap=\"round\"/></svg>");
 	function createDanmakuEngine({ getSettings, getPlayerEl, getVideoEl, getOverlayEl, ensurePlayerDimensions, getComputedFontSizePx, metricsCache }) {
 		let timelineTimeMs = 0;
@@ -2594,7 +2584,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 				if (!(velocity * Math.max(0, prev.durationMs - prevElapsedAtCurrStart) > playerWidth - gapPx)) return i;
 			}
 			let bestLane = overflowLaneCursor % laneCount;
-			let bestProgress = -Infinity;
+			let bestProgress = -1e400;
 			for (let i = 0; i < laneCount; i++) {
 				const prev = laneLastItem[i];
 				if (!prev || prev.finished) return i;
@@ -2780,8 +2770,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			triggerFullDemoComments
 		};
 	}
-	//#endregion
-	//#region src/player/metrics-cache.js
+	// src/player/metrics-cache.js
 	function touchLru(map, key, val) {
 		map.delete(key);
 		map.set(key, val);
@@ -2945,8 +2934,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			releasePlainTextNode
 		};
 	}
-	//#endregion
-	//#region src/player/player-ui.js
+	// src/player/player-ui.js
 	function createPlayerUIController({ isEmbed, getSettings, getPlayerEl, getPlayerHeight, updateSettings, settingsPanel }) {
 		let controlsObserver = null;
 		let menuStateObserver = null;
@@ -3408,8 +3396,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			detach
 		};
 	}
-	//#endregion
-	//#region src/player/settings-panel.js
+	// src/player/settings-panel.js
 	function stopHotkeyPropagation(e) {
 		e.stopPropagation();
 	}
@@ -3808,8 +3795,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 			syncSettingsPanelUI
 		};
 	}
-	//#endregion
-	//#region src/player/player-frame.js
+	// src/player/player-frame.js
 	function initPlayerFrame({ isEmbed = false } = {}) {
 		let settings = loadSettings();
 		let persistedEnabled = settings.enabled;
@@ -4331,11 +4317,9 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 		});
 		if (isWatchLikePage()) startPlayerBootstrap();
 	}
-	//#endregion
-	//#region src/index.js
+	// src/index.js
 	var path = window.location.pathname;
 	if (path.startsWith("/live_chat")) initChatFrame();
 	else if (window.self === window.top && window.location.hostname === "www.youtube.com") initPlayerFrame({ isEmbed: false });
 	else if (path.startsWith("/embed/") && isEmbeddedInHolodex()) initPlayerFrame({ isEmbed: true });
-	//#endregion
 })();
