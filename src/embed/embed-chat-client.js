@@ -150,13 +150,16 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
     const isSameOrigin = window.location.origin === 'https://www.youtube.com';
 
     if (isSameOrigin) {
-      return fetch(fullUrl, {
+      const fetchOptions = {
         method,
         headers,
-        body,
         credentials: 'same-origin',
         signal,
-      }).then(async (res) => ({
+      };
+      if (body !== null && body !== undefined) {
+        fetchOptions.body = body;
+      }
+      return fetch(fullUrl, fetchOptions).then(async (res) => ({
         ok: res.ok,
         status: res.status,
         text: await res.text(),
@@ -213,19 +216,22 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
               }
               reject(new DOMException('Aborted', 'AbortError'));
             },
-            { once: true }
+            { once: true },
           );
         }
       });
     }
 
-    return fetch(`${window.location.origin}${path}`, {
+    const fetchOptions = {
       method,
       headers,
-      body,
       credentials: 'same-origin',
       signal,
-    }).then(async (res) => ({
+    };
+    if (body !== null && body !== undefined) {
+      fetchOptions.body = body;
+    }
+    return fetch(`${window.location.origin}${path}`, fetchOptions).then(async (res) => ({
       ok: res.ok,
       status: res.status,
       text: await res.text(),
@@ -355,7 +361,7 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
     if (items.length <= 2) {
       enqueueOnNextFrame(
         items.map((it, idx) => Object.assign({}, it.msg, { delayMs: idx * 90 })),
-        gen
+        gen,
       );
       return;
     }
@@ -445,7 +451,7 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
       const data = await postInnerTube(
         'live_chat/get_live_chat',
         { continuation: nextContinuation },
-        controller.signal
+        controller.signal,
       );
       if (!running || gen !== generation) return;
       activeAbortController = null;
@@ -547,9 +553,15 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
     try {
       const payload = { continuation: token };
       if (isSeek) {
-        payload.currentPlayerState = { playerOffsetMs: String(Math.max(0, Math.floor(targetOffsetMs))) };
+        payload.currentPlayerState = {
+          playerOffsetMs: String(Math.max(0, Math.floor(targetOffsetMs))),
+        };
       }
-      const data = await postInnerTube('live_chat/get_live_chat_replay', payload, controller.signal);
+      const data = await postInnerTube(
+        'live_chat/get_live_chat_replay',
+        payload,
+        controller.signal,
+      );
       if (!running || gen !== generation) return;
       activeAbortController = null;
       replayFetching = false;
@@ -769,8 +781,8 @@ export function createEmbedChatClient({ getVideoEl, getPlayerEl, isIngestionActi
           let cont = contInfo.next || contInfo.seek || '';
           if (!cont) {
             const items =
-              liveChatRenderer.header?.liveChatHeaderRenderer?.viewSelector?.sortFilterSubMenuRenderer
-                ?.subMenuItems;
+              liveChatRenderer.header?.liveChatHeaderRenderer?.viewSelector
+                ?.sortFilterSubMenuRenderer?.subMenuItems;
             if (Array.isArray(items) && items.length > 0) {
               const preferred = items[0];
               cont =

@@ -20,7 +20,7 @@ export function sanitizeSettings(raw) {
   s.shadowSize = clamp(
     Number.isFinite(Number(s.shadowSize)) ? Number(s.shadowSize) : DEFAULT_SETTINGS.shadowSize,
     0,
-    6
+    6,
   );
   s.opacity = clamp(Number(s.opacity) || DEFAULT_SETTINGS.opacity, 0.1, 1.0);
   s.standardEmojiOpacity = clamp(
@@ -28,14 +28,14 @@ export function sanitizeSettings(raw) {
       ? Number(s.standardEmojiOpacity)
       : DEFAULT_SETTINGS.standardEmojiOpacity,
     0.0,
-    1.0
+    1.0,
   );
   s.customEmojiOpacity = clamp(
     Number.isFinite(Number(s.customEmojiOpacity))
       ? Number(s.customEmojiOpacity)
       : DEFAULT_SETTINGS.customEmojiOpacity,
     0.0,
-    1.0
+    1.0,
   );
   s.duration = clamp(Number(s.duration) || DEFAULT_SETTINGS.duration, 3.0, 12.0);
   s.displayArea = clamp(Number(s.displayArea) || DEFAULT_SETTINGS.displayArea, 25, 100);

@@ -51,7 +51,8 @@ export function extractRunsFromInnerTube(obj) {
       if (cleaned) rawRuns.push({ t: 'text', v: cleaned });
     } else if (r.emoji) {
       const thumbs = r.emoji.image?.thumbnails;
-      const bestThumb = Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1] : null;
+      const bestThumb =
+        Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1] : null;
       const src = normalizeHttpsUrl(bestThumb?.url || '');
       const alt =
         r.emoji.shortcuts?.[0] ||

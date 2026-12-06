@@ -101,13 +101,14 @@ export function createPlayerUIController({
             updateSettings({ enabled: !getSettings().enabled }, { refreshPanel: true });
           },
         },
-        [createFlowIconSvg(24)]
+        [createFlowIconSvg(24)],
       );
 
       // In YouTube's modern player (ytp-delhi-modern), .ytp-settings-button may be nested
       // inside a child wrapper (e.g. .ytp-right-controls-left), not a direct child of .ytp-right-controls.
       const settingsBtn = rightControls.querySelector('.ytp-settings-button');
-      const host = settingsBtn && settingsBtn.parentElement ? settingsBtn.parentElement : rightControls;
+      const host =
+        settingsBtn && settingsBtn.parentElement ? settingsBtn.parentElement : rightControls;
       if (settingsBtn && settingsBtn.parentElement) {
         settingsBtn.parentElement.insertBefore(btn, settingsBtn);
       } else {
@@ -127,7 +128,9 @@ export function createPlayerUIController({
 
     const embedSettingsBtn = embedControls.querySelector('button.player-settings-icon');
     const embedTopRight =
-      embedControls.querySelector('.player-controls-top-right') || embedSettingsBtn?.parentElement || null;
+      embedControls.querySelector('.player-controls-top-right') ||
+      embedSettingsBtn?.parentElement ||
+      null;
     if (!embedTopRight) {
       // Watch #player-controls until .player-controls-top-right renders (e.g. after Play click)
       if (!embedControlsHostObserver) {
@@ -170,7 +173,7 @@ export function createPlayerUIController({
           updateSettings({ enabled: !getSettings().enabled }, { refreshPanel: true });
         },
       },
-      [createFlowIconSvg(24)]
+      [createFlowIconSvg(24)],
     );
 
     if (embedSettingsBtn && embedSettingsBtn.parentElement === embedTopRight) {
@@ -207,13 +210,16 @@ export function createPlayerUIController({
     const candidates = Array.from(playerEl.querySelectorAll('.ytp-settings-menu'));
     if (candidates.length > 0) {
       const visible = candidates.find(
-        (m) => m.style.display !== 'none' && window.getComputedStyle(m).display !== 'none'
+        (m) => m.style.display !== 'none' && window.getComputedStyle(m).display !== 'none',
       );
       return visible || candidates[0];
     }
 
     // 3. Fallback to document-level settings menu
-    return document.querySelector('.ytp-popup.ytp-settings-menu') || document.querySelector('.ytp-settings-menu');
+    return (
+      document.querySelector('.ytp-popup.ytp-settings-menu') ||
+      document.querySelector('.ytp-settings-menu')
+    );
   }
 
   function findMainSettingsPanel(menu) {
@@ -223,7 +229,7 @@ export function createPlayerUIController({
 
     // Main menu panel has .ytp-panel-menu and NO .ytp-panel-header (sub-panels like Quality/Speed have a header)
     const mainPanel = panels.find(
-      (p) => p.querySelector('.ytp-panel-menu') && !p.querySelector('.ytp-panel-header')
+      (p) => p.querySelector('.ytp-panel-menu') && !p.querySelector('.ytp-panel-header'),
     );
     if (mainPanel) return mainPanel;
 
@@ -236,7 +242,7 @@ export function createPlayerUIController({
 
     const panelHost = customPanelEl.parentElement || settingsMenuEl;
     const nativePanels = Array.from(panelHost.children).filter(
-      (c) => c !== customPanelEl && c.classList.contains('ytp-panel')
+      (c) => c !== customPanelEl && c.classList.contains('ytp-panel'),
     );
 
     savedMenuStyles = {
@@ -380,7 +386,7 @@ export function createPlayerUIController({
           el('div', { className: 'ytp-menuitem-icon' }, [createFlowIconSvg(24)]),
           el('div', { className: 'ytp-menuitem-label', textContent: 'コメント流し' }),
           valueEl,
-        ]
+        ],
       );
 
       panelMenu.appendChild(item);
@@ -467,7 +473,7 @@ export function createPlayerUIController({
             }
           },
         },
-        [card]
+        [card],
       );
       (document.body || document.documentElement).appendChild(modal);
       embedModalEl = modal;
@@ -481,7 +487,7 @@ export function createPlayerUIController({
   function dismissEmbedBottomSheet(wrapper) {
     if (!wrapper) return;
     const closeBtn = wrapper.querySelector(
-      'button.close-button, button.ytWebScrimHiddenButton, [aria-label="閉じる"], [aria-label="Close"]'
+      'button.close-button, button.ytWebScrimHiddenButton, [aria-label="閉じる"], [aria-label="Close"]',
     );
     if (closeBtn && typeof closeBtn.click === 'function') {
       try {
@@ -536,7 +542,7 @@ export function createPlayerUIController({
         el('span', { className: 'ytfc-embed-menu-item-icon' }, [createFlowIconSvg(24)]),
         el('span', { className: 'ytfc-embed-menu-item-label', textContent: 'コメント流し' }),
         valueEl,
-      ]
+      ],
     );
 
     // Prepend so the item is immediately visible without scrolling inside compact bottom sheets
@@ -589,7 +595,12 @@ export function createPlayerUIController({
   }
 
   function handleEscapeKey(e) {
-    if (e.key === 'Escape' && isCustomPanelOpen && embedModalEl && !embedModalEl.hasAttribute('hidden')) {
+    if (
+      e.key === 'Escape' &&
+      isCustomPanelOpen &&
+      embedModalEl &&
+      !embedModalEl.hasAttribute('hidden')
+    ) {
       e.stopPropagation();
       closeEmbedSettingsModal();
     }

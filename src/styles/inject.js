@@ -1,5 +1,5 @@
-import overlayCss from './overlay.css';
-import controlsCss from './controls.css';
+import overlayCss from './overlay.css?raw';
+import controlsCss from './controls.css?raw';
 
 const COMBINED_CSS = `${overlayCss}\n${controlsCss}`;
 

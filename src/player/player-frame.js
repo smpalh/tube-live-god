@@ -110,17 +110,26 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
 
     if (c.stdEmojiOpacity !== settings.standardEmojiOpacity) {
       c.stdEmojiOpacity = settings.standardEmojiOpacity;
-      overlayEl.style.setProperty('--ytfc-standard-emoji-opacity', String(settings.standardEmojiOpacity));
+      overlayEl.style.setProperty(
+        '--ytfc-standard-emoji-opacity',
+        String(settings.standardEmojiOpacity),
+      );
     }
 
     if (c.customEmojiOpacity !== settings.customEmojiOpacity) {
       c.customEmojiOpacity = settings.customEmojiOpacity;
-      overlayEl.style.setProperty('--ytfc-custom-emoji-opacity', String(settings.customEmojiOpacity));
+      overlayEl.style.setProperty(
+        '--ytfc-custom-emoji-opacity',
+        String(settings.customEmojiOpacity),
+      );
     }
 
     if (c.shadowSize !== settings.shadowSize) {
       c.shadowSize = settings.shadowSize;
-      overlayEl.style.setProperty('--ytfc-text-shadow', buildNiconicoTextShadow(settings.shadowSize));
+      overlayEl.style.setProperty(
+        '--ytfc-text-shadow',
+        buildNiconicoTextShadow(settings.shadowSize),
+      );
     }
   }
 
@@ -333,7 +342,7 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
       }
     }
     for (const elLink of document.querySelectorAll(
-      '#player-controls a[href*="watch?v="], #player-controls a[href*="youtu.be/"]'
+      '#player-controls a[href*="watch?v="], #player-controls a[href*="youtu.be/"]',
     )) {
       targets.add(elLink);
     }
@@ -513,7 +522,8 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
       applyOverlayStyles(true);
     }
 
-    const video = playerEl.querySelector('video.html5-main-video') || playerEl.querySelector('video');
+    const video =
+      playerEl.querySelector('video.html5-main-video') || playerEl.querySelector('video');
     if (video) bindVideoEvents(video);
     if (isEmbed) {
       observeEmbedTitleLinks(playerEl);
@@ -570,7 +580,8 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
       });
     });
 
-    const root = document.getElementById('page-manager') || document.body || document.documentElement;
+    const root =
+      document.getElementById('page-manager') || document.body || document.documentElement;
     bootstrapObserver.observe(root, { childList: true, subtree: true });
     bootstrapTimeoutId = setTimeout(stopBootstrapObserver, 12000);
   }
@@ -709,7 +720,7 @@ export function initPlayerFrame({ isEmbed = false } = {}) {
         setTimeout(retry, 350);
       }
     },
-    true
+    true,
   );
 
   if (isEmbed) {

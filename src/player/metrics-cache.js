@@ -112,7 +112,8 @@ export function createMetricsCache() {
     }
 
     const fontStr = `700 ${fontPx}px ${fontFamily}`;
-    const isPill = msg.kind === 'superchat' || msg.kind === 'supersticker' || msg.kind === 'membership';
+    const isPill =
+      msg.kind === 'superchat' || msg.kind === 'supersticker' || msg.kind === 'membership';
     const itemGap = fontPx * 0.25;
     const emojiH = fontPx * 1.18;
     const stickerH = fontPx * 1.75;

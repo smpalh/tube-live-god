@@ -1,5 +1,4 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import { describe, expect, it } from 'vite-plus/test';
 
 import {
   argbIntToCssColor,
@@ -11,7 +10,11 @@ import {
 import { isUnicodeEmojiSegment } from '../src/player/comment-builder.js';
 import { makeWidthCacheKey } from '../src/player/metrics-cache.js';
 import { DEFAULT_SETTINGS } from '../src/shared/constants.js';
-import { buildNiconicoTextShadow, computeFontFamily, sanitizeSettings } from '../src/shared/settings.js';
+import {
+  buildNiconicoTextShadow,
+  computeFontFamily,
+  sanitizeSettings,
+} from '../src/shared/settings.js';
 import {
   clamp,
   extractJsonObjectAfter,
@@ -22,119 +25,141 @@ import {
   normalizeRuns,
 } from '../src/shared/utils.js';
 
-test('settings sanitization clamps and validates values', () => {
-  const s = sanitizeSettings({
-    enabled: 0,
-    fontPreset: 'unknown',
-    fontSize: 999,
-    textColor: 'red',
-    shadowSize: -2,
-    opacity: 0.01,
-    standardEmojiOpacity: 0,
-    customEmojiOpacity: 2,
-    duration: 20,
-    displayArea: 10,
+describe('settings', () => {
+  it('clamps and validates values in sanitizeSettings', () => {
+    const s = sanitizeSettings({
+      enabled: 0,
+      fontPreset: 'unknown',
+      fontSize: 999,
+      textColor: 'red',
+      shadowSize: -2,
+      opacity: 0.01,
+      standardEmojiOpacity: 0,
+      customEmojiOpacity: 2,
+      duration: 20,
+      displayArea: 10,
+    });
+
+    expect(s.enabled).toBe(false);
+    expect(s.fontPreset).toBe(DEFAULT_SETTINGS.fontPreset);
+    expect(s.fontSize).toBe(72);
+    expect(s.textColor).toBe(DEFAULT_SETTINGS.textColor);
+    expect(s.shadowSize).toBe(0);
+    expect(s.opacity).toBe(0.1);
+    expect(s.standardEmojiOpacity).toBe(0);
+    expect(s.customEmojiOpacity).toBe(1);
+    expect(s.duration).toBe(12);
+    expect(s.displayArea).toBe(25);
   });
 
-  assert.equal(s.enabled, false);
-  assert.equal(s.fontPreset, DEFAULT_SETTINGS.fontPreset);
-  assert.equal(s.fontSize, 72);
-  assert.equal(s.textColor, DEFAULT_SETTINGS.textColor);
-  assert.equal(s.shadowSize, 0);
-  assert.equal(s.opacity, 0.1);
-  assert.equal(s.standardEmojiOpacity, 0);
-  assert.equal(s.customEmojiOpacity, 1);
-  assert.equal(s.duration, 12);
-  assert.equal(s.displayArea, 25);
+  it('sanitizes custom fonts and builds text shadow', () => {
+    const ff = computeFontFamily({ fontPreset: 'meiryo', customFont: 'My"Font;{}' });
+    expect(ff).toMatch(/^"MyFont", "Meiryo"/);
+    expect(buildNiconicoTextShadow(0)).toBe('none');
+    expect(buildNiconicoTextShadow(2)).toMatch(/rgba\(0, 0, 0, 0\.92\)/);
+  });
 });
 
-test('computeFontFamily sanitizes custom fonts and buildNiconicoTextShadow handles zero', () => {
-  const ff = computeFontFamily({ fontPreset: 'meiryo', customFont: 'My"Font;{}' });
-  assert.match(ff, /^"MyFont", "Meiryo"/);
-  assert.equal(buildNiconicoTextShadow(0), 'none');
-  assert.match(buildNiconicoTextShadow(2), /rgba\(0, 0, 0, 0\.92\)/);
+describe('shared utils', () => {
+  it('parses URLs, runs, Holodex origins, and embedded JSON', () => {
+    expect(clamp(5, 1, 3)).toBe(3);
+    expect(isHolodexOriginUrl('https://holodex.net/multiview')).toBe(true);
+    expect(isHolodexOriginUrl('https://staging.holodex.net')).toBe(true);
+    expect(isHolodexOriginUrl('https://example.com')).toBe(false);
+
+    expect(extractVideoIdFromUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe(
+      'dQw4w9WgXcQ',
+    );
+    expect(
+      extractVideoIdFromUrl(
+        'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?origin=https://holodex.net',
+      ),
+    ).toBe('dQw4w9WgXcQ');
+    expect(extractVideoIdFromUrl('https://youtu.be/dQw4w9WgXcQ')).toBe('dQw4w9WgXcQ');
+
+    expect(normalizeHttpsUrl('//yt3.ggpht.com/abc')).toBe('https://yt3.ggpht.com/abc');
+
+    const runs = normalizeRuns([
+      { t: 'text', v: '  hello ' },
+      { t: 'text', v: 'world  ' },
+    ]);
+    expect(runs).toEqual([{ t: 'text', v: 'hello world' }]);
+    expect(hasVisibleRuns(runs)).toBe(true);
+    expect(hasVisibleRuns([{ t: 'text', v: '   ' }])).toBe(false);
+
+    const parsedJson = extractJsonObjectAfter(
+      'prefix window["ytInitialData"] = {"a":{"b":1},"c":"{}"}; suffix',
+      'window["ytInitialData"]',
+    );
+    expect(parsedJson).toEqual({ a: { b: 1 }, c: '{}' });
+  });
 });
 
-test('shared utilities parse URLs, runs, Holodex origins, and embedded JSON', () => {
-  assert.equal(clamp(5, 1, 3), 3);
-  assert.equal(isHolodexOriginUrl('https://holodex.net/multiview'), true);
-  assert.equal(isHolodexOriginUrl('https://staging.holodex.net'), true);
-  assert.equal(isHolodexOriginUrl('https://example.com'), false);
+describe('InnerTube parsers', () => {
+  it('parses text, superchat, continuations, and ARGB colors', () => {
+    expect(argbIntToCssColor(0xff1e88e5)).toBe('rgb(30, 136, 229)');
+    expect(extractPlainTextFromInnerTube({ simpleText: ' ¥1,000 ' })).toBe('¥1,000');
 
-  assert.equal(extractVideoIdFromUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
-  assert.equal(extractVideoIdFromUrl('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?origin=https://holodex.net'), 'dQw4w9WgXcQ');
-  assert.equal(extractVideoIdFromUrl('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+    const runs = extractRunsFromInnerTube({
+      runs: [
+        { text: '草\n' },
+        {
+          emoji: {
+            shortcuts: [':kusa:'],
+            isCustomEmoji: true,
+            image: { thumbnails: [{ url: '//yt3.ggpht.com/e.png' }] },
+          },
+        },
+      ],
+    });
+    expect(runs).toEqual([
+      { t: 'text', v: '草 ' },
+      { t: 'emoji', src: 'https://yt3.ggpht.com/e.png', alt: ':kusa:', isCustom: true },
+    ]);
 
-  assert.equal(normalizeHttpsUrl('//yt3.ggpht.com/abc'), 'https://yt3.ggpht.com/abc');
+    const item = parseInnerTubeChatItem({
+      liveChatPaidMessageRenderer: {
+        id: 'sc-1',
+        timestampUsec: '123456',
+        purchaseAmountText: { simpleText: '¥500' },
+        bodyBackgroundColor: 0xffe65100,
+        message: { runs: [{ text: 'ナイス！' }] },
+      },
+    });
+    expect(item).toEqual({
+      id: 'sc-1',
+      timestampUsec: 123456,
+      msg: {
+        kind: 'superchat',
+        amount: '¥500',
+        accentColor: 'rgb(230, 81, 0)',
+        runs: [{ t: 'text', v: 'ナイス！' }],
+      },
+    });
 
-  const runs = normalizeRuns([
-    { t: 'text', v: '  hello ' },
-    { t: 'text', v: 'world  ' },
-  ]);
-  assert.deepEqual(runs, [{ t: 'text', v: 'hello world' }]);
-  assert.equal(hasVisibleRuns(runs), true);
-  assert.equal(hasVisibleRuns([{ t: 'text', v: '   ' }]), false);
-
-  const parsedJson = extractJsonObjectAfter('prefix window["ytInitialData"] = {"a":{"b":1},"c":"{}"}; suffix', 'window["ytInitialData"]');
-  assert.deepEqual(parsedJson, { a: { b: 1 }, c: '{}' });
-});
-
-test('InnerTube parsers handle text, superchat, continuations, and colors', () => {
-  assert.equal(argbIntToCssColor(0xff1e88e5), 'rgb(30, 136, 229)');
-  assert.equal(extractPlainTextFromInnerTube({ simpleText: ' ¥1,000 ' }), '¥1,000');
-
-  const runs = extractRunsFromInnerTube({
-    runs: [
-      { text: '草\n' },
+    const cont = parseInnerTubeContinuations([
       {
-        emoji: {
-          shortcuts: [':kusa:'],
-          isCustomEmoji: true,
-          image: { thumbnails: [{ url: '//yt3.ggpht.com/e.png' }] },
+        liveChatReplayContinuationData: {
+          continuation: 'next-tok',
+          timeUntilLastMessageMsec: 2500,
         },
       },
-    ],
-  });
-  assert.deepEqual(runs, [
-    { t: 'text', v: '草 ' },
-    { t: 'emoji', src: 'https://yt3.ggpht.com/e.png', alt: ':kusa:', isCustom: true },
-  ]);
-
-  const item = parseInnerTubeChatItem({
-    liveChatPaidMessageRenderer: {
-      id: 'sc-1',
-      timestampUsec: '123456',
-      purchaseAmountText: { simpleText: '¥500' },
-      bodyBackgroundColor: 0xffe65100,
-      message: { runs: [{ text: 'ナイス！' }] },
-    },
-  });
-  assert.deepEqual(item, {
-    id: 'sc-1',
-    timestampUsec: 123456,
-    msg: {
-      kind: 'superchat',
-      amount: '¥500',
-      accentColor: 'rgb(230, 81, 0)',
-      runs: [{ t: 'text', v: 'ナイス！' }],
-    },
-  });
-
-  const cont = parseInnerTubeContinuations([
-    { liveChatReplayContinuationData: { continuation: 'next-tok', timeUntilLastMessageMsec: 2500 } },
-    { playerSeekContinuationData: { continuation: 'seek-tok' } },
-  ]);
-  assert.deepEqual(cont, {
-    next: 'next-tok',
-    seek: 'seek-tok',
-    timeoutMs: 2500,
-    isReplay: true,
-    isInvalidation: false,
+      { playerSeekContinuationData: { continuation: 'seek-tok' } },
+    ]);
+    expect(cont).toEqual({
+      next: 'next-tok',
+      seek: 'seek-tok',
+      timeoutMs: 2500,
+      isReplay: true,
+      isInvalidation: false,
+    });
   });
 });
 
-test('player helpers detect emoji segments and build stable width cache keys', () => {
-  assert.equal(isUnicodeEmojiSegment('✨'), true);
-  assert.equal(isUnicodeEmojiSegment('草'), false);
-  assert.equal(makeWidthCacheKey({ kind: 'normal', runs: [{ t: 'text', v: '8888' }] }), 'N:8888');
+describe('player helpers', () => {
+  it('detects emoji segments and builds stable width cache keys', () => {
+    expect(isUnicodeEmojiSegment('✨')).toBe(true);
+    expect(isUnicodeEmojiSegment('草')).toBe(false);
+    expect(makeWidthCacheKey({ kind: 'normal', runs: [{ t: 'text', v: '8888' }] })).toBe('N:8888');
+  });
 });

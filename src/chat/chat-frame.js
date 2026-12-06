@@ -93,7 +93,7 @@ export function initChatFrame() {
           type: 'CHAT_BATCH',
           payload: batch,
         },
-        window.location.origin
+        window.location.origin,
       );
     } catch {
       // Ignore postMessage failure if parent navigated away
@@ -107,7 +107,7 @@ export function initChatFrame() {
           [MSG_FLAG]: true,
           type: 'CHAT_FRAME_READY',
         },
-        window.location.origin
+        window.location.origin,
       );
     } catch {
       // Ignore if parent unavailable
@@ -305,11 +305,13 @@ export function initChatFrame() {
     const detached = !activeContainer || !activeContainer.isConnected;
     const preferredBoost = findPreferredContainer('.bst-message-list');
     const boostAvailable = Boolean(preferredBoost);
-    const boostSwitched = boostAvailable && (activeMode !== 'boost' || preferredBoost !== activeContainer);
+    const boostSwitched =
+      boostAvailable && (activeMode !== 'boost' || preferredBoost !== activeContainer);
     const preferredStd = !boostAvailable
       ? findPreferredContainer('yt-live-chat-item-list-renderer #items')
       : null;
-    const stdSwitched = !boostAvailable && Boolean(preferredStd) && preferredStd !== activeContainer;
+    const stdSwitched =
+      !boostAvailable && Boolean(preferredStd) && preferredStd !== activeContainer;
 
     if (!detached && !boostSwitched && !stdSwitched) return;
 
@@ -449,7 +451,12 @@ export function initChatFrame() {
       if (!everSawBoost) {
         standardGraceTimer = setTimeout(() => {
           standardGraceTimer = null;
-          if (activeMode === 'standard' && !everSawBoost && activeContainer && activeContainer.isConnected) {
+          if (
+            activeMode === 'standard' &&
+            !everSawBoost &&
+            activeContainer &&
+            activeContainer.isConnected
+          ) {
             stopRootObserver();
           }
         }, STANDARD_BOOST_GRACE_MS);

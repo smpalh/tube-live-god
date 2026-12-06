@@ -20,7 +20,10 @@ export function isEmbeddedInHolodex() {
   if (window.self === window.top) return false;
   try {
     const params = new URLSearchParams(window.location.search);
-    if (isHolodexOriginUrl(params.get('origin')) || isHolodexOriginUrl(params.get('widget_referrer'))) {
+    if (
+      isHolodexOriginUrl(params.get('origin')) ||
+      isHolodexOriginUrl(params.get('widget_referrer'))
+    ) {
       return true;
     }
   } catch {
@@ -85,7 +88,10 @@ export function normalizeHttpsUrl(url) {
 
 export function extractVideoIdFromUrl(raw) {
   if (!raw || typeof raw !== 'string') return '';
-  const baseOrigin = typeof window !== 'undefined' && window.location ? window.location.origin : 'https://www.youtube.com';
+  const baseOrigin =
+    typeof window !== 'undefined' && window.location
+      ? window.location.origin
+      : 'https://www.youtube.com';
   try {
     const u = new URL(raw, baseOrigin);
     const v = u.searchParams.get('v');

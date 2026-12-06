@@ -17,7 +17,7 @@
   pointer-events: none;
 }
 .ytp-button.ytfc-toggle-btn::after {
-  content: "";
+  content: '';
   position: absolute;
   left: 50%;
   bottom: 7px;
@@ -28,10 +28,10 @@
   transform: translateX(-50%);
   transition: width 0.15s ease;
 }
-.ytp-button.ytfc-toggle-btn[aria-pressed="true"]::after {
+.ytp-button.ytfc-toggle-btn[aria-pressed='true']::after {
   width: 20px;
 }
-.ytp-button.ytfc-toggle-btn[aria-pressed="false"] svg {
+.ytp-button.ytfc-toggle-btn[aria-pressed='false'] svg {
   opacity: 0.55;
 }
 
@@ -63,7 +63,7 @@ button.ytfc-embed-toggle-btn svg {
   pointer-events: none;
 }
 button.ytfc-embed-toggle-btn::after {
-  content: "";
+  content: '';
   position: absolute;
   left: 50%;
   bottom: 5px;
@@ -74,10 +74,10 @@ button.ytfc-embed-toggle-btn::after {
   transform: translateX(-50%);
   transition: width 0.15s ease;
 }
-button.ytfc-embed-toggle-btn[aria-pressed="true"]::after {
+button.ytfc-embed-toggle-btn[aria-pressed='true']::after {
   width: 20px;
 }
-button.ytfc-embed-toggle-btn[aria-pressed="false"] svg {
+button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
   opacity: 0.52;
 }
 
@@ -92,7 +92,7 @@ button.ytfc-embed-toggle-btn[aria-pressed="false"] svg {
   border: none;
   background: transparent;
   color: #f1f1f1;
-  font-family: "YouTube Noto", Roboto, Arial, "Yu Gothic UI", sans-serif;
+  font-family: 'YouTube Noto', Roboto, Arial, 'Yu Gothic UI', sans-serif;
   font-size: 14px;
   line-height: 1.3;
   text-align: left;
@@ -231,7 +231,7 @@ button.ytfc-embed-toggle-btn[aria-pressed="false"] svg {
   flex-direction: column;
   box-sizing: border-box;
   color: #eee;
-  font-family: "YouTube Noto", Roboto, Arial, Helvetica, "Yu Gothic UI", sans-serif;
+  font-family: 'YouTube Noto', Roboto, Arial, Helvetica, 'Yu Gothic UI', sans-serif;
   font-size: 12px;
 }
 .ytfc-settings-panel[hidden] {
@@ -294,11 +294,11 @@ button.ytfc-embed-toggle-btn[aria-pressed="false"] svg {
   transition: background-color 0.15s ease;
   flex-shrink: 0;
 }
-.ytfc-switch[aria-checked="true"] {
+.ytfc-switch[aria-checked='true'] {
   background: #ff0033;
 }
 .ytfc-switch::after {
-  content: "";
+  content: '';
   position: absolute;
   top: 2px;
   left: 2px;
@@ -308,7 +308,7 @@ button.ytfc-embed-toggle-btn[aria-pressed="false"] svg {
   background: #fff;
   transition: transform 0.15s ease;
 }
-.ytfc-switch[aria-checked="true"]::after {
+.ytfc-switch[aria-checked='true']::after {
   transform: translateX(16px);
 }
 
@@ -355,14 +355,16 @@ button.ytfc-embed-toggle-btn[aria-pressed="false"] svg {
   padding: 5px 6px;
   border-radius: 4px;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
-.ytfc-seg-btn[aria-pressed="true"] {
+.ytfc-seg-btn[aria-pressed='true'] {
   background: rgba(255, 255, 255, 0.22);
   color: #fff;
   font-weight: 600;
 }
-.ytfc-seg-btn:hover:not([aria-pressed="true"]) {
+.ytfc-seg-btn:hover:not([aria-pressed='true']) {
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
 }
@@ -391,7 +393,9 @@ button.ytfc-embed-toggle-btn[aria-pressed="false"] svg {
   padding: 0;
   cursor: pointer;
   box-sizing: border-box;
-  transition: transform 0.1s ease, border-color 0.1s ease;
+  transition:
+    transform 0.1s ease,
+    border-color 0.1s ease;
 }
 .ytfc-swatch:hover {
   transform: scale(1.12);

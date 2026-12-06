@@ -2,7 +2,12 @@
 // Custom Settings Panel Builder & Live UI State Sync
 // ---------------------------------------------------------------------------
 
-import { AREA_PRESETS, COLOR_PRESETS, DEFAULT_SETTINGS, FONT_PRESETS } from '../shared/constants.js';
+import {
+  AREA_PRESETS,
+  COLOR_PRESETS,
+  DEFAULT_SETTINGS,
+  FONT_PRESETS,
+} from '../shared/constants.js';
 import { createFlowIconSvg, el } from '../shared/dom.js';
 
 function stopHotkeyPropagation(e) {
@@ -50,7 +55,10 @@ export function createSettingsPanelController({
     panelRefs.colorInput.value = settings.textColor;
     panelRefs.colorVal.textContent = settings.textColor.toUpperCase();
     for (const sw of panelRefs.swatches) {
-      sw.classList.toggle('ytfc-active', sw.dataset.color.toLowerCase() === settings.textColor.toLowerCase());
+      sw.classList.toggle(
+        'ytfc-active',
+        sw.dataset.color.toLowerCase() === settings.textColor.toLowerCase(),
+      );
     }
 
     panelRefs.shadowRange.value = String(settings.shadowSize);
@@ -60,7 +68,9 @@ export function createSettingsPanelController({
     panelRefs.opacityRange.value = String(Math.round(settings.opacity * 100));
     panelRefs.opacityVal.textContent = `${Math.round(settings.opacity * 100)}%`;
 
-    panelRefs.standardEmojiOpacityRange.value = String(Math.round(settings.standardEmojiOpacity * 100));
+    panelRefs.standardEmojiOpacityRange.value = String(
+      Math.round(settings.standardEmojiOpacity * 100),
+    );
     panelRefs.standardEmojiOpacityVal.textContent = `${Math.round(settings.standardEmojiOpacity * 100)}%`;
 
     panelRefs.customEmojiOpacityRange.value = String(Math.round(settings.customEmojiOpacity * 100));
@@ -152,7 +162,10 @@ export function createSettingsPanelController({
       },
     });
     const superChatRow = el('div', { className: 'ytfc-row-inline' }, [
-      el('div', { className: 'ytfc-label', style: { gap: '8px' } }, ['スーパーチャットを流す', superChatVal]),
+      el('div', { className: 'ytfc-label', style: { gap: '8px' } }, [
+        'スーパーチャットを流す',
+        superChatVal,
+      ]),
       superChatSwitch,
     ]);
 
@@ -169,7 +182,10 @@ export function createSettingsPanelController({
       },
     });
     const membershipRow = el('div', { className: 'ytfc-row-inline' }, [
-      el('div', { className: 'ytfc-label', style: { gap: '8px' } }, ['メンバーシップを流す', membershipVal]),
+      el('div', { className: 'ytfc-label', style: { gap: '8px' } }, [
+        'メンバーシップを流す',
+        membershipVal,
+      ]),
       membershipSwitch,
     ]);
 
@@ -183,7 +199,7 @@ export function createSettingsPanelController({
           updateSettings({ fontPreset: e.target.value }, { preview: true, refreshPanel: true });
         },
       },
-      FONT_PRESETS.map((p) => el('option', { value: p.id, textContent: p.label }))
+      FONT_PRESETS.map((p) => el('option', { value: p.id, textContent: p.label })),
     );
 
     const customFontInput = el('input', {
@@ -287,7 +303,10 @@ export function createSettingsPanelController({
       step: '0.5',
       'aria-label': '影の大きさ',
       onInput: (e) => {
-        updateSettings({ shadowSize: Number(e.target.value) }, { preview: true, refreshPanel: true });
+        updateSettings(
+          { shadowSize: Number(e.target.value) },
+          { preview: true, refreshPanel: true },
+        );
       },
     });
     const shadowRow = el('div', { className: 'ytfc-row' }, [
@@ -305,7 +324,10 @@ export function createSettingsPanelController({
       step: '5',
       'aria-label': '文字の不透明度',
       onInput: (e) => {
-        updateSettings({ opacity: Number(e.target.value) / 100 }, { preview: true, refreshPanel: true });
+        updateSettings(
+          { opacity: Number(e.target.value) / 100 },
+          { preview: true, refreshPanel: true },
+        );
       },
     });
     const opacityRow = el('div', { className: 'ytfc-row' }, [
@@ -324,7 +346,7 @@ export function createSettingsPanelController({
       onInput: (e) => {
         updateSettings(
           { standardEmojiOpacity: Number(e.target.value) / 100 },
-          { preview: true, refreshPanel: true }
+          { preview: true, refreshPanel: true },
         );
       },
     });
@@ -344,7 +366,7 @@ export function createSettingsPanelController({
       onInput: (e) => {
         updateSettings(
           { customEmojiOpacity: Number(e.target.value) / 100 },
-          { preview: true, refreshPanel: true }
+          { preview: true, refreshPanel: true },
         );
       },
     });
@@ -378,10 +400,13 @@ export function createSettingsPanelController({
         className: 'ytfc-select',
         'aria-label': '表示領域',
         onChange: (e) => {
-          updateSettings({ displayArea: Number(e.target.value) }, { preview: true, refreshPanel: true });
+          updateSettings(
+            { displayArea: Number(e.target.value) },
+            { preview: true, refreshPanel: true },
+          );
         },
       },
-      AREA_PRESETS.map((a) => el('option', { value: String(a.value), textContent: a.label }))
+      AREA_PRESETS.map((a) => el('option', { value: String(a.value), textContent: a.label })),
     );
     const areaRow = el('div', { className: 'ytfc-row' }, [
       el('div', { className: 'ytfc-label', textContent: '表示領域' }),
@@ -406,7 +431,7 @@ export function createSettingsPanelController({
         e.stopPropagation();
         updateSettings(
           isEmbed ? Object.assign({}, DEFAULT_SETTINGS, { enabled: false }) : DEFAULT_SETTINGS,
-          { preview: true, refreshPanel: true }
+          { preview: true, refreshPanel: true },
         );
       },
     });

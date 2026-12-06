@@ -2,7 +2,7 @@
 // Comment DOM Builder & Unicode Emoji Splitting
 // ---------------------------------------------------------------------------
 
-export const UNICODE_EMOJI_FAST_RE = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u20E3]/u;
+export const UNICODE_EMOJI_FAST_RE = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}]|\u20E3/u;
 
 const graphemeSegmenter =
   typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
@@ -64,7 +64,8 @@ export function buildCommentElement(msg, fontPx, settings, metricsCache) {
     msg.runs.length === 1 &&
     msg.runs[0].t === 'text' &&
     msg.runs[0].v &&
-    (settings.standardEmojiOpacity === settings.opacity || !UNICODE_EMOJI_FAST_RE.test(msg.runs[0].v))
+    (settings.standardEmojiOpacity === settings.opacity ||
+      !UNICODE_EMOJI_FAST_RE.test(msg.runs[0].v))
   ) {
     return { el: metricsCache.acquirePlainTextNode(msg.runs[0].v), poolable: true };
   }
@@ -103,7 +104,9 @@ export function buildCommentElement(msg, fontPx, settings, metricsCache) {
     stickerImg.decoding = 'async';
     const stH = Math.round(fontPx * 1.75);
     stickerImg.height = stH;
-    stickerImg.width = Math.round(stH * (entry && entry.status === 'ready' ? entry.aspectRatio : 1));
+    stickerImg.width = Math.round(
+      stH * (entry && entry.status === 'ready' ? entry.aspectRatio : 1),
+    );
     node.appendChild(stickerImg);
   }
 
@@ -121,7 +124,9 @@ export function buildCommentElement(msg, fontPx, settings, metricsCache) {
         img.alt = run.alt || '';
         img.decoding = 'async';
         img.height = emojiH;
-        img.width = Math.round(emojiH * (entry && entry.status === 'ready' ? entry.aspectRatio : 1));
+        img.width = Math.round(
+          emojiH * (entry && entry.status === 'ready' ? entry.aspectRatio : 1),
+        );
         node.appendChild(img);
       }
     }

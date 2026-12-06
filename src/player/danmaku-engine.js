@@ -19,7 +19,7 @@ const PREVIEW_CUSTOM_EMOJI_URI =
       '<circle cx="9.5" cy="11.5" r="2" fill="#222"/>' +
       '<circle cx="18.5" cy="11.5" r="2" fill="#222"/>' +
       '<path d="M8.5 16.5c1.5 3 9.5 3 11 0" fill="none" stroke="#222" stroke-width="2" stroke-linecap="round"/>' +
-    '</svg>'
+      '</svg>',
   );
 
 export function createDanmakuEngine({
@@ -124,7 +124,7 @@ export function createDanmakuEngine({
 
   function pickLane(itemWidth, durationMs, delayMs, laneCount, gapPx, playerWidth, tNow, perfNow) {
     if (laneLastItem.length !== laneCount) {
-      const resized = new Array(laneCount).fill(null);
+      const resized = Array.from({ length: laneCount }, () => null);
       for (let i = 0; i < Math.min(laneLastItem.length, laneCount); i++) {
         resized[i] = laneLastItem[i];
       }
@@ -215,7 +215,10 @@ export function createDanmakuEngine({
     const fontFamily = computeFontFamily(settings);
     const laneHeight = Math.round(fontPx * 1.32);
     const topPadding = Math.max(6, Math.round(fontPx * 0.25));
-    const usableHeight = Math.max(laneHeight, playerHeight * (settings.displayArea / 100) - topPadding);
+    const usableHeight = Math.max(
+      laneHeight,
+      playerHeight * (settings.displayArea / 100) - topPadding,
+    );
     const laneCount = Math.max(1, Math.floor(usableHeight / laneHeight));
     const gapPx = Math.max(18, Math.round(fontPx * 0.65));
     const durationMs = settings.duration * 1000;
@@ -242,10 +245,17 @@ export function createDanmakuEngine({
 
       const itemWidth = metricsCache.estimateCommentWidth(msg, fontPx, fontFamily);
       const delayMs =
-        !isPreview && Number.isFinite(msg.delayMs)
-          ? clamp(msg.delayMs, 0, MAX_WAAPI_DELAY_MS)
-          : 0;
-      const lane = pickLane(itemWidth, durationMs, delayMs, laneCount, gapPx, playerWidth, tNow, perfNow);
+        !isPreview && Number.isFinite(msg.delayMs) ? clamp(msg.delayMs, 0, MAX_WAAPI_DELAY_MS) : 0;
+      const lane = pickLane(
+        itemWidth,
+        durationMs,
+        delayMs,
+        laneCount,
+        gapPx,
+        playerWidth,
+        tNow,
+        perfNow,
+      );
       const topY = topPadding + lane * laneHeight;
       const built = buildCommentElement(msg, fontPx, settings, metricsCache);
 
@@ -289,7 +299,7 @@ export function createDanmakuEngine({
           delay: record.delayMs,
           easing: 'linear',
           fill: 'both',
-        }
+        },
       );
 
       anim.playbackRate = preview ? 1 : rate;
@@ -320,7 +330,7 @@ export function createDanmakuEngine({
             { t: 'emoji', src: PREVIEW_CUSTOM_EMOJI_URI, alt: ':preview:', isCustom: true },
           ],
         },
-        true
+        true,
       );
     };
     if (!throttled) {
@@ -344,7 +354,7 @@ export function createDanmakuEngine({
           { t: 'emoji', src: PREVIEW_CUSTOM_EMOJI_URI, alt: ':preview:', isCustom: true },
         ],
       },
-      true
+      true,
     );
     if (settings.showSuperChat) {
       setTimeout(() => {
@@ -355,7 +365,7 @@ export function createDanmakuEngine({
             accentColor: '#e65100',
             runs: [{ t: 'text', v: 'スーパーチャットのテスト表示！' }],
           },
-          true
+          true,
         );
       }, 280);
     }
@@ -368,7 +378,7 @@ export function createDanmakuEngine({
             accentColor: DEFAULT_ACCENT_MEMBERSHIP,
             runs: [{ t: 'text', v: 'メンバーシップのテスト表示です！' }],
           },
-          true
+          true,
         );
       }, 560);
     }
