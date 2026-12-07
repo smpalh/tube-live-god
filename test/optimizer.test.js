@@ -558,6 +558,342 @@ describe('virtual chat replay scheduler', () => {
   });
 });
 
+describe('virtual chat auto-scroll stability', () => {
+  function createMockVirtualChatDom({
+    initialViewportHeight = 500,
+    initialViewportWidth = 360,
+  } = {}) {
+    const createStyleObj = (onHeightChange) => {
+      const props = new Map();
+      return {
+        _height: '',
+        get height() {
+          return this._height;
+        },
+        set height(val) {
+          this._height = String(val);
+          if (onHeightChange) onHeightChange(this._height);
+        },
+        transform: '',
+        backgroundColor: '',
+        color: '',
+        setProperty(k, v) {
+          props.set(k, v);
+        },
+        getPropertyValue(k) {
+          return props.get(k) || '';
+        },
+      };
+    };
+
+    let viewportEl = null;
+    let scrollBtnEl = null;
+    let spacerHeightPx = 0;
+
+    function createNode(tagName) {
+      const listeners = new Map();
+      const classes = new Set();
+      let _scrollTop = 0;
+      const node = {
+        tagName: String(tagName || 'DIV').toUpperCase(),
+        id: '',
+        className: '',
+        textContent: '',
+        hidden: false,
+        isConnected: false,
+        parentElement: null,
+        childNodes: [],
+        children: [],
+        offsetHeight: 32,
+        clientHeight: initialViewportHeight,
+        clientWidth: initialViewportWidth,
+        classList: {
+          add(...cls) {
+            cls.forEach((c) => classes.add(c));
+          },
+          remove(...cls) {
+            cls.forEach((c) => classes.delete(c));
+          },
+          toggle(c, force) {
+            if (force) classes.add(c);
+            else classes.delete(c);
+          },
+          contains(c) {
+            return classes.has(c);
+          },
+        },
+        style: createStyleObj((h) => {
+          if (node.className === 'ytvc-spacer') {
+            spacerHeightPx = parseFloat(h) || 0;
+            if (viewportEl) {
+              const maxTop = Math.max(0, viewportEl.scrollHeight - viewportEl.clientHeight);
+              if (_scrollTop > maxTop) _scrollTop = maxTop;
+              if (viewportEl.scrollTop > maxTop) viewportEl.scrollTop = maxTop;
+            }
+          }
+        }),
+        get scrollHeight() {
+          if (node === viewportEl) {
+            return Math.max(node.clientHeight, spacerHeightPx);
+          }
+          return 0;
+        },
+        get scrollTop() {
+          return _scrollTop;
+        },
+        set scrollTop(val) {
+          const maxTop = Math.max(0, node.scrollHeight - node.clientHeight);
+          _scrollTop = Math.max(0, Math.min(maxTop, Number(val) || 0));
+        },
+        appendChild(child) {
+          if (child.tagName === '#FRAGMENT') {
+            for (const c of child.childNodes) {
+              node.appendChild(c);
+            }
+            child.childNodes.length = 0;
+            return child;
+          }
+          child.parentElement = node;
+          child.isConnected = node.isConnected;
+          node.childNodes.push(child);
+          node.children.push(child);
+          if (child.className === 'ytvc-viewport') viewportEl = child;
+          if (child.className === 'ytvc-scroll-btn') scrollBtnEl = child;
+          return child;
+        },
+        remove() {
+          if (node.parentElement) {
+            const p = node.parentElement;
+            p.childNodes = p.childNodes.filter((c) => c !== node);
+            p.children = p.children.filter((c) => c !== node);
+            node.parentElement = null;
+          }
+          node.isConnected = false;
+        },
+        addEventListener(ev, fn) {
+          if (!listeners.has(ev)) listeners.set(ev, []);
+          listeners.get(ev).push(fn);
+        },
+        removeEventListener(ev, fn) {
+          const arr = listeners.get(ev);
+          if (!arr) return;
+          listeners.set(
+            ev,
+            arr.filter((f) => f !== fn),
+          );
+        },
+        dispatchEvent(ev, payload = {}) {
+          const arr = listeners.get(ev) || [];
+          for (const fn of arr) fn(payload);
+        },
+        closest() {
+          return null;
+        },
+      };
+      return node;
+    }
+
+    const head = createNode('HEAD');
+    head.isConnected = true;
+    const itemList = createNode('DIV');
+    itemList.id = 'item-list';
+    itemList.isConnected = true;
+    const docEl = createNode('HTML');
+    docEl.isConnected = true;
+
+    const docListeners = new Map();
+    const doc = {
+      hidden: false,
+      readyState: 'complete',
+      documentElement: docEl,
+      head,
+      getElementById(id) {
+        if (id === 'item-list') return itemList;
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === '#item-list') return [itemList];
+        return [];
+      },
+      createElement(tag) {
+        return createNode(tag);
+      },
+      createTextNode(text) {
+        return { tagName: '#TEXT', textContent: text, parentElement: null, isConnected: false };
+      },
+      createDocumentFragment() {
+        const frag = createNode('#FRAGMENT');
+        return frag;
+      },
+      addEventListener(ev, fn) {
+        docListeners.set(ev, fn);
+      },
+      removeEventListener(ev) {
+        docListeners.delete(ev);
+      },
+    };
+
+    const waitFrame = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    return {
+      doc,
+      itemList,
+      waitFrame,
+      getViewport: () => viewportEl,
+      getScrollBtn: () => scrollBtnEl,
+    };
+  }
+
+  it('keeps auto-scroll active when viewport grows after posting a comment (input panel shrinks)', async () => {
+    const env = createMockVirtualChatDom({ initialViewportHeight: 500 });
+    const vc = createVirtualChatController({ doc: env.doc });
+    vc.start();
+    await env.waitFrame();
+
+    const viewport = env.getViewport();
+    const scrollBtn = env.getScrollBtn();
+    expect(viewport).toBeTruthy();
+    expect(scrollBtn).toBeTruthy();
+
+    // Populate enough messages to exceed the 500px viewport (40 * 32px = 1280px)
+    const initialMsgs = Array.from({ length: 40 }, (_, i) => ({
+      id: `m-${i}`,
+      kind: 'normal',
+      authorName: 'User',
+      runs: [{ t: 'text', v: `message ${i}` }],
+      estHeight: 32,
+    }));
+    vc.handleInterceptedPayload({
+      source: 'initial',
+      isInitial: true,
+      adds: initialMsgs,
+      replayAdds: [],
+    });
+    await env.waitFrame();
+
+    expect(viewport.scrollTop).toBe(780); // 1280 - 500
+    expect(scrollBtn.hidden).toBe(true);
+
+    // 1. User focuses/types in chat input -> #input-panel grows 48px -> viewport shrinks to 452px
+    viewport.clientHeight = 452;
+    vc.handleInterceptedPayload({
+      source: 'get_live_chat',
+      isInitial: false,
+      adds: [
+        {
+          id: 'm-40',
+          kind: 'normal',
+          authorName: 'Other',
+          runs: [{ t: 'text', v: 'during typing' }],
+          estHeight: 32,
+        },
+      ],
+      replayAdds: [],
+    });
+    await env.waitFrame();
+
+    // Total height = 41 * 32 = 1312; maxScrollTop = 1312 - 452 = 860
+    expect(viewport.scrollTop).toBe(860);
+    expect(scrollBtn.hidden).toBe(true);
+
+    // 2. User submits comment -> #input-panel shrinks back 48px -> viewport grows to 500px.
+    // Browser immediately clamps scrollTop from 860 down to 812 (1312 - 500) and fires 'scroll'
+    // BEFORE ResizeObserver or rAF can run.
+    viewport.clientHeight = 500;
+    viewport.scrollTop = 812;
+    viewport.dispatchEvent('scroll');
+
+    // Must NOT falsely show "↓ 新着メッセージ" or stop auto-scroll!
+    expect(scrollBtn.hidden).toBe(true);
+
+    // 3. Sent comment + subsequent live messages arrive -> must continue auto-scrolling to bottom!
+    vc.handleInterceptedPayload({
+      source: 'send_message',
+      isInitial: false,
+      adds: [
+        {
+          id: 'm-41-mine',
+          kind: 'normal',
+          authorName: 'Me',
+          runs: [{ t: 'text', v: '自分のコメント' }],
+          estHeight: 32,
+        },
+      ],
+      replayAdds: [],
+    });
+    await env.waitFrame();
+
+    // Total height = 42 * 32 = 1344; maxScrollTop = 1344 - 500 = 844
+    expect(viewport.scrollTop).toBe(844);
+    expect(scrollBtn.hidden).toBe(true);
+
+    // 4. Even under fractional DPR / zoom clamping (distFromBottom = 1.5px), stay auto-scrolling
+    viewport.clientHeight = 520;
+    viewport.scrollTop = 1344 - 520 - 1.5; // 822.5
+    viewport.dispatchEvent('scroll');
+    expect(scrollBtn.hidden).toBe(true);
+
+    vc.destroy();
+  });
+
+  it('still pauses auto-scroll and shows new-messages button on genuine upward user scroll', async () => {
+    const env = createMockVirtualChatDom({ initialViewportHeight: 500 });
+    const vc = createVirtualChatController({ doc: env.doc });
+    vc.start();
+    await env.waitFrame();
+
+    const viewport = env.getViewport();
+    const scrollBtn = env.getScrollBtn();
+
+    vc.handleInterceptedPayload({
+      source: 'initial',
+      isInitial: true,
+      adds: Array.from({ length: 40 }, (_, i) => ({
+        id: `u-${i}`,
+        kind: 'normal',
+        authorName: 'User',
+        runs: [{ t: 'text', v: `msg ${i}` }],
+        estHeight: 32,
+      })),
+      replayAdds: [],
+    });
+    await env.waitFrame();
+    expect(viewport.scrollTop).toBe(780);
+    expect(scrollBtn.hidden).toBe(true);
+
+    // User genuinely drags scrollbar upward by 20px (away from bottom)
+    viewport.scrollTop = 760;
+    viewport.dispatchEvent('scroll');
+    expect(scrollBtn.hidden).toBe(false);
+
+    // Incoming message must NOT snap back to bottom while paused
+    vc.handleInterceptedPayload({
+      source: 'get_live_chat',
+      isInitial: false,
+      adds: [
+        {
+          id: 'u-40',
+          kind: 'normal',
+          authorName: 'User',
+          runs: [{ t: 'text', v: 'new msg' }],
+          estHeight: 32,
+        },
+      ],
+      replayAdds: [],
+    });
+    await env.waitFrame();
+    expect(viewport.scrollTop).toBe(760);
+    expect(scrollBtn.hidden).toBe(false);
+
+    // User scrolls back down to bottom -> re-engages auto-scroll and hides button
+    viewport.scrollTop = 812; // 41 * 32 - 500
+    viewport.dispatchEvent('scroll');
+    expect(scrollBtn.hidden).toBe(true);
+
+    vc.destroy();
+  });
+});
+
 describe('CPU Tamer', () => {
   it('coalesces multiple timers onto requestAnimationFrame and supports cancellation', () => {
     let now = 1000;

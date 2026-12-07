@@ -574,6 +574,7 @@
 	// src/chat/virtual-chat.js
 	var VIRTUAL_CHAT_STYLE_ID = "ytvc-styles";
 	var OVERSCAN_PX = 240;
+	var BOTTOM_CLAMP_TOLERANCE_PX = 3;
 	var REENGAGE_BOTTOM_THRESHOLD_PX = 10;
 	var FLOOD_THROTTLE_THRESHOLD = 18;
 	var FLOOD_BATCH_MS = 64;
@@ -892,6 +893,7 @@
 		let mountObserverMode = "none";
 		let mountedHostEl = null;
 		let viewportHeight = 480;
+		let viewportWidth = 0;
 		let wasHiddenBySize = false;
 		let autoScroll = true;
 		let needsBottomSnap = true;
@@ -1022,7 +1024,7 @@
 				lastScrollTop = curScrollTop;
 				const vh = viewportEl.clientHeight || viewportHeight;
 				const distFromBottom = Math.max(0, Math.max(viewportEl.scrollHeight || 0, model.getTotalHeight()) - vh) - curScrollTop;
-				if (curScrollTop < prevScrollTop - 1) {
+				if (curScrollTop < prevScrollTop - 1 && distFromBottom > BOTTOM_CLAMP_TOLERANCE_PX || curScrollTop < prevScrollTop - .1 && distFromBottom > REENGAGE_BOTTOM_THRESHOLD_PX) {
 					if (autoScroll) {
 						autoScroll = false;
 						needsBottomSnap = false;
@@ -1109,7 +1111,12 @@
 			if (hostChanged || mountObserverMode !== "shallow") attachShallowHostWatchers(itemListHost);
 			const measuredH = viewportEl.clientHeight;
 			if (measuredH > 0) viewportHeight = measuredH;
-			if (reattached && autoScroll) needsBottomSnap = true;
+			const measuredW = viewportEl.clientWidth;
+			if (measuredW > 0) viewportWidth = measuredW;
+			if (reattached) {
+				lastScrollTop = viewportEl.scrollTop;
+				if (autoScroll) needsBottomSnap = true;
+			}
 			if (!resizeObserver && typeof ResizeObserver === "function") {
 				resizeObserver = new ResizeObserver((entries) => {
 					const rect = entries[0]?.contentRect;
@@ -1118,15 +1125,20 @@
 						return;
 					}
 					const nextH = Math.round(rect.height);
+					const nextW = Math.round(rect.width || 0);
 					const restoredFromHidden = wasHiddenBySize;
 					wasHiddenBySize = false;
-					if (nextH !== viewportHeight || restoredFromHidden) {
+					const heightChanged = nextH !== viewportHeight;
+					const widthChanged = nextW > 0 && nextW !== viewportWidth;
+					if (heightChanged || widthChanged || restoredFromHidden) {
 						viewportHeight = nextH;
+						if (nextW > 0) viewportWidth = nextW;
 						if (autoScroll || restoredFromHidden) {
 							autoScroll = true;
 							needsBottomSnap = true;
+							if (scrollBtnEl) scrollBtnEl.hidden = true;
 						}
-						for (let i = 0; i < model.items.length; i++) model.items[i].measured = false;
+						if (widthChanged || restoredFromHidden) for (let i = 0; i < model.items.length; i++) model.items[i].measured = false;
 						scheduleRender();
 					}
 				});
@@ -1166,7 +1178,7 @@
 			if (autoScroll && needsBottomSnap) {
 				needsBottomSnap = false;
 				setViewportScrollTop(Math.max(0, totalBefore - viewportHeight));
-			}
+			} else if (autoScroll) lastScrollTop = viewportEl.scrollTop;
 			const scrollTop = viewportEl.scrollTop;
 			const { start, end } = model.getVisibleRange(scrollTop, viewportHeight);
 			const neededUids = /* @__PURE__ */ new Set();

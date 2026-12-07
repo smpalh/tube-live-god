@@ -17,6 +17,7 @@ import virtualChatCss from '../styles/virtual-chat.css?raw';
 
 const VIRTUAL_CHAT_STYLE_ID = 'ytvc-styles';
 const OVERSCAN_PX = 240;
+const BOTTOM_CLAMP_TOLERANCE_PX = 3;
 const REENGAGE_BOTTOM_THRESHOLD_PX = 10;
 const FLOOD_THROTTLE_THRESHOLD = 18;
 const FLOOD_BATCH_MS = 64;
@@ -423,6 +424,7 @@ export function createVirtualChatController({
   let mountedHostEl = null;
 
   let viewportHeight = 480;
+  let viewportWidth = 0;
   let wasHiddenBySize = false;
   let autoScroll = true;
   let needsBottomSnap = true;
@@ -590,7 +592,14 @@ export function createVirtualChatController({
         );
         const distFromBottom = maxScrollTop - curScrollTop;
 
-        if (curScrollTop < prevScrollTop - 1) {
+        // Ignore browser downward scrollTop clamping when the viewport grows taller (e.g. chat
+        // input panel shrinking after posting a comment, emoji picker closing, banner hiding)
+        // or spacer shrinks while pinned to the bottom.
+        const scrolledUp =
+          (curScrollTop < prevScrollTop - 1 && distFromBottom > BOTTOM_CLAMP_TOLERANCE_PX) ||
+          (curScrollTop < prevScrollTop - 0.1 && distFromBottom > REENGAGE_BOTTOM_THRESHOLD_PX);
+
+        if (scrolledUp) {
           // User scrolled upward (wheel, trackpad, scrollbar thumb, touch, or keyboard): never snap back
           if (autoScroll) {
             autoScroll = false;
@@ -727,8 +736,15 @@ export function createVirtualChatController({
     if (measuredH > 0) {
       viewportHeight = measuredH;
     }
-    if (reattached && autoScroll) {
-      needsBottomSnap = true;
+    const measuredW = viewportEl.clientWidth;
+    if (measuredW > 0) {
+      viewportWidth = measuredW;
+    }
+    if (reattached) {
+      lastScrollTop = viewportEl.scrollTop;
+      if (autoScroll) {
+        needsBottomSnap = true;
+      }
     }
 
     if (!resizeObserver && typeof ResizeObserver === 'function') {
@@ -739,17 +755,28 @@ export function createVirtualChatController({
           return;
         }
         const nextH = Math.round(rect.height);
+        const nextW = Math.round(rect.width || 0);
         const restoredFromHidden = wasHiddenBySize;
         wasHiddenBySize = false;
-        if (nextH !== viewportHeight || restoredFromHidden) {
+        const heightChanged = nextH !== viewportHeight;
+        const widthChanged = nextW > 0 && nextW !== viewportWidth;
+        if (heightChanged || widthChanged || restoredFromHidden) {
           viewportHeight = nextH;
+          if (nextW > 0) {
+            viewportWidth = nextW;
+          }
           if (autoScroll || restoredFromHidden) {
             autoScroll = true;
             needsBottomSnap = true;
+            if (scrollBtnEl) {
+              scrollBtnEl.hidden = true;
+            }
           }
           // Width or visibility change may change wrapping heights; invalidate cached measurements cleanly
-          for (let i = 0; i < model.items.length; i++) {
-            model.items[i].measured = false;
+          if (widthChanged || restoredFromHidden) {
+            for (let i = 0; i < model.items.length; i++) {
+              model.items[i].measured = false;
+            }
           }
           scheduleRender();
         }
@@ -811,6 +838,8 @@ export function createVirtualChatController({
     if (autoScroll && needsBottomSnap) {
       needsBottomSnap = false;
       setViewportScrollTop(Math.max(0, totalBefore - viewportHeight));
+    } else if (autoScroll) {
+      lastScrollTop = viewportEl.scrollTop;
     }
 
     const scrollTop = viewportEl.scrollTop;
