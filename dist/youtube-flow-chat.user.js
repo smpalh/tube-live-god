@@ -570,178 +570,118 @@
 	var nativeCancelRAF = typeof pageWin.cancelAnimationFrame === "function" ? pageWin.cancelAnimationFrame.bind(pageWin) : (id) => nativeClearTimeout(id);
 	typeof pageWin.fetch === "function" && pageWin.fetch.bind(pageWin);
 	// src/styles/virtual-chat.css?raw
-	var virtual_chat_default = "/* ---------------------------------------------------------------------------\n * Virtual-Scroll Lightweight Live Chat Styles (/live_chat & /live_chat_replay)\n * --------------------------------------------------------------------------- */\n\n/* Hide YouTube's heavy Polymer item list while keeping header, ticker, polls & input intact */\nhtml.ytvc-active yt-live-chat-item-list-renderer {\n  display: none !important;\n}\n@supports (content-visibility: hidden) {\n  html.ytvc-active yt-live-chat-item-list-renderer {\n    content-visibility: hidden !important;\n  }\n}\n\nhtml.ytvc-active #item-list {\n  position: relative !important;\n  display: flex !important;\n  flex-direction: column !important;\n  flex: 1 1 auto !important;\n  min-height: 0 !important;\n  overflow: hidden !important;\n}\n\n/* Virtual Chat Root & Scroll Viewport */\n#ytvc-root {\n  --ytvc-bg: var(--yt-live-chat-background-color, #ffffff);\n  --ytvc-fg: var(--yt-live-chat-primary-text-color, #0f0f0f);\n  --ytvc-muted: var(--yt-live-chat-secondary-text-color, #606060);\n  --ytvc-hover: rgba(0, 0, 0, 0.04);\n  --ytvc-owner-bg: #ffd600;\n  --ytvc-owner-fg: #111111;\n  --ytvc-mod-fg: #5e84f1;\n  --ytvc-member-fg: #107516;\n  --ytvc-deleted-fg: rgba(96, 96, 96, 0.7);\n  --ytvc-btn-bg: rgba(15, 15, 15, 0.88);\n  --ytvc-btn-fg: #ffffff;\n  --ytvc-font-family: 'Roboto', 'YouTube Noto', Arial, 'Yu Gothic UI', sans-serif;\n  --ytvc-avatar-size: 24px;\n  --ytvc-time-size: 11px;\n  --ytvc-author-size: 13px;\n  --ytvc-msg-size: 13px;\n  --ytvc-row-py: 3px;\n  --ytvc-row-px: 10px;\n  --ytvc-avatar-gap: 6px;\n  --ytvc-line-height: 1.25;\n\n  position: relative;\n  z-index: 2;\n  flex: 1 1 auto;\n  width: 100%;\n  height: 100%;\n  min-height: 0;\n  overflow: hidden;\n  background: var(--ytvc-bg);\n  color: var(--ytvc-fg);\n  font-family: var(--ytvc-font-family);\n  font-size: var(--ytvc-msg-size);\n  line-height: var(--ytvc-line-height);\n  contain: strict;\n  box-sizing: border-box;\n}\n\nhtml[dark] #ytvc-root {\n  --ytvc-bg: var(--yt-live-chat-background-color, #0f0f0f);\n  --ytvc-fg: var(--yt-live-chat-primary-text-color, #f1f1f1);\n  --ytvc-muted: var(--yt-live-chat-secondary-text-color, rgba(255, 255, 255, 0.7));\n  --ytvc-hover: rgba(255, 255, 255, 0.05);\n  --ytvc-mod-fg: #5e84f1;\n  --ytvc-member-fg: #2ba640;\n  --ytvc-deleted-fg: rgba(255, 255, 255, 0.45);\n  --ytvc-btn-bg: rgba(62, 166, 255, 0.92);\n  --ytvc-btn-fg: #0f0f0f;\n}\n\n.ytvc-viewport {\n  position: absolute;\n  inset: 0;\n  overflow-y: auto;\n  overflow-x: hidden;\n  overscroll-behavior: contain;\n  overflow-anchor: none;\n  scrollbar-width: thin;\n  scrollbar-color: rgba(144, 144, 144, 0.4) transparent;\n}\n.ytvc-viewport::-webkit-scrollbar {\n  width: 8px;\n}\n.ytvc-viewport::-webkit-scrollbar-thumb {\n  background: rgba(144, 144, 144, 0.35);\n  border-radius: 4px;\n}\n\n.ytvc-spacer {\n  position: relative;\n  width: 100%;\n  min-height: 100%;\n}\n\n/* Individual Virtualized Row (absolutely positioned via translate3d for zero reflow) */\n.ytvc-row {\n  position: absolute;\n  top: 0;\n  left: 0;\n  right: 0;\n  padding: var(--ytvc-row-py) var(--ytvc-row-px);\n  box-sizing: border-box;\n  contain: layout style;\n  word-wrap: break-word;\n  overflow-wrap: anywhere;\n}\n.ytvc-row:hover {\n  background: var(--ytvc-hover);\n}\n\n/* Normal text message layout */\n.ytvc-normal {\n  display: flex;\n  align-items: flex-start;\n  gap: var(--ytvc-avatar-gap);\n}\n#ytvc-root.ytvc-two-line .ytvc-normal {\n  align-items: center;\n}\n.ytvc-avatar {\n  width: var(--ytvc-avatar-size);\n  height: var(--ytvc-avatar-size);\n  border-radius: 50%;\n  flex: 0 0 var(--ytvc-avatar-size);\n  object-fit: cover;\n  margin-top: 1px;\n  background: rgba(128, 128, 128, 0.2);\n}\n#ytvc-root.ytvc-two-line .ytvc-avatar {\n  margin-top: 0;\n}\n#ytvc-root.ytvc-hide-avatars .ytvc-avatar {\n  display: none;\n}\n\n.ytvc-content {\n  flex: 1 1 auto;\n  min-width: 0;\n}\n\n.ytvc-meta {\n  display: inline;\n}\n#ytvc-root.ytvc-two-line .ytvc-meta {\n  display: block;\n  line-height: 1.15;\n  margin-bottom: 1px;\n}\n#ytvc-root.ytvc-two-line .ytvc-msg {\n  display: block;\n}\n\n.ytvc-time {\n  font-size: var(--ytvc-time-size);\n  color: var(--ytvc-muted);\n  margin-right: 4px;\n  font-variant-numeric: tabular-nums;\n}\n#ytvc-root.ytvc-hide-time .ytvc-time {\n  display: none;\n}\n\n.ytvc-author {\n  font-size: var(--ytvc-author-size);\n  font-weight: 500;\n  color: var(--ytvc-muted);\n  margin-right: 5px;\n}\n#ytvc-root.ytvc-hide-author .ytvc-author,\n#ytvc-root.ytvc-hide-author .ytvc-badge-icon,\n#ytvc-root.ytvc-hide-author .ytvc-badge-tag,\n#ytvc-root.ytvc-hide-author .ytvc-card-author {\n  display: none;\n}\n#ytvc-root.ytvc-hide-time.ytvc-hide-author .ytvc-meta {\n  display: none;\n}\n.ytvc-author-owner {\n  background: var(--ytvc-owner-bg);\n  color: var(--ytvc-owner-fg);\n  padding: 1px 5px;\n  border-radius: 3px;\n  font-weight: 700;\n}\n.ytvc-author-moderator {\n  color: var(--ytvc-mod-fg);\n  font-weight: 600;\n}\n.ytvc-author-member {\n  color: var(--ytvc-member-fg);\n  font-weight: 600;\n}\n\n.ytvc-badge-icon {\n  display: inline-block;\n  width: calc(var(--ytvc-author-size) * 1.08);\n  height: calc(var(--ytvc-author-size) * 1.08);\n  vertical-align: -2px;\n  margin-right: 4px;\n  object-fit: contain;\n}\n.ytvc-badge-tag {\n  display: inline-block;\n  font-size: calc(var(--ytvc-author-size) * 0.78);\n  font-weight: 700;\n  line-height: 1.2;\n  padding: 1px 4px;\n  border-radius: 3px;\n  margin-right: 4px;\n  vertical-align: 1px;\n  background: rgba(94, 132, 241, 0.18);\n  color: var(--ytvc-mod-fg);\n}\n\n.ytvc-msg {\n  font-size: var(--ytvc-msg-size);\n  color: var(--ytvc-fg);\n}\n.ytvc-deleted {\n  font-size: var(--ytvc-msg-size);\n  color: var(--ytvc-deleted-fg);\n  font-style: italic;\n}\n\n.ytvc-emoji {\n  width: calc(var(--ytvc-msg-size) * 1.48);\n  height: calc(var(--ytvc-msg-size) * 1.48);\n  vertical-align: -0.22em;\n  margin: 0 1px;\n  object-fit: contain;\n  display: inline-block;\n}\n\n/* Super Chat / Super Sticker / Membership Cards (compact & zero-shadow for minimal paint cost) */\n.ytvc-card {\n  border-radius: 4px;\n  overflow: hidden;\n  contain: layout style paint;\n}\n.ytvc-card .ytvc-avatar {\n  width: calc(var(--ytvc-avatar-size) * 0.85);\n  height: calc(var(--ytvc-avatar-size) * 0.85);\n  flex: 0 0 calc(var(--ytvc-avatar-size) * 0.85);\n  margin-top: 0;\n}\n.ytvc-card-header {\n  display: flex;\n  align-items: center;\n  gap: var(--ytvc-avatar-gap);\n  padding: 3px 8px;\n  font-weight: 600;\n  line-height: 1.2;\n}\n.ytvc-card-meta {\n  display: flex;\n  flex-direction: row;\n  align-items: baseline;\n  gap: 6px;\n  min-width: 0;\n  flex: 1 1 auto;\n}\n.ytvc-card-author {\n  font-size: var(--ytvc-author-size);\n  opacity: 0.92;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  min-width: 0;\n}\n.ytvc-card-amount {\n  font-size: var(--ytvc-msg-size);\n  font-weight: 700;\n  white-space: nowrap;\n  flex-shrink: 0;\n}\n.ytvc-card-body {\n  padding: 3px 8px 4px;\n  font-size: var(--ytvc-msg-size);\n  line-height: var(--ytvc-line-height);\n}\n.ytvc-sticker-img {\n  width: 30px;\n  height: 30px;\n  object-fit: contain;\n  flex-shrink: 0;\n}\n\n/* Floating Jump-to-Bottom Pill Button */\n.ytvc-scroll-btn {\n  position: absolute;\n  left: 50%;\n  bottom: 12px;\n  transform: translateX(-50%);\n  z-index: 10;\n  border: none;\n  border-radius: 999px;\n  padding: 6px 14px;\n  background: var(--ytvc-btn-bg);\n  color: var(--ytvc-btn-fg);\n  font-family: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  cursor: pointer;\n  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n}\n.ytvc-scroll-btn[hidden] {\n  display: none !important;\n}\n.ytvc-scroll-btn:hover {\n  filter: brightness(1.08);\n}\n";
+	var virtual_chat_default = "/* ---------------------------------------------------------------------------\n * Lightweight Live Chat Styles (/live_chat & /live_chat_replay)\n * --------------------------------------------------------------------------- */\n\n/* Hide YouTube's heavy Polymer item list while keeping header, ticker, polls & input intact */\nhtml.ytvc-active yt-live-chat-item-list-renderer {\n  display: none !important;\n}\n@supports (content-visibility: hidden) {\n  html.ytvc-active yt-live-chat-item-list-renderer {\n    content-visibility: hidden !important;\n  }\n}\n\nhtml.ytvc-active #item-list {\n  position: relative !important;\n  display: flex !important;\n  flex-direction: column !important;\n  flex: 1 1 auto !important;\n  min-height: 0 !important;\n  overflow: hidden !important;\n}\n\n/* Virtual Chat Root & Scroll Viewport */\n#ytvc-root {\n  --ytvc-bg: var(--yt-live-chat-background-color, #ffffff);\n  --ytvc-fg: var(--yt-live-chat-primary-text-color, #0f0f0f);\n  --ytvc-muted: var(--yt-live-chat-secondary-text-color, #606060);\n  --ytvc-hover: rgba(0, 0, 0, 0.04);\n  --ytvc-owner-bg: #ffd600;\n  --ytvc-owner-fg: #111111;\n  --ytvc-mod-fg: #5e84f1;\n  --ytvc-member-fg: #107516;\n  --ytvc-deleted-fg: rgba(96, 96, 96, 0.7);\n  --ytvc-btn-bg: rgba(15, 15, 15, 0.88);\n  --ytvc-btn-fg: #ffffff;\n  --ytvc-scrollbar-thumb: rgba(120, 120, 120, 0.55);\n  --ytvc-scrollbar-track: transparent;\n  --ytvc-font-family: 'Roboto', 'YouTube Noto', Arial, 'Yu Gothic UI', sans-serif;\n  --ytvc-avatar-size: 24px;\n  --ytvc-time-size: 11px;\n  --ytvc-author-size: 13px;\n  --ytvc-msg-size: 13px;\n  --ytvc-row-py: 3px;\n  --ytvc-row-px: 10px;\n  --ytvc-avatar-gap: 6px;\n  --ytvc-line-height: 1.25;\n\n  position: relative;\n  z-index: 2;\n  flex: 1 1 auto;\n  width: 100%;\n  height: 100%;\n  min-height: 0;\n  overflow: hidden;\n  background: var(--ytvc-bg);\n  color: var(--ytvc-fg);\n  font-family: var(--ytvc-font-family);\n  font-size: var(--ytvc-msg-size);\n  line-height: var(--ytvc-line-height);\n  contain: strict;\n  box-sizing: border-box;\n}\n\nhtml[dark] #ytvc-root {\n  --ytvc-bg: var(--yt-live-chat-background-color, #0f0f0f);\n  --ytvc-fg: var(--yt-live-chat-primary-text-color, #f1f1f1);\n  --ytvc-muted: var(--yt-live-chat-secondary-text-color, rgba(255, 255, 255, 0.7));\n  --ytvc-hover: rgba(255, 255, 255, 0.05);\n  --ytvc-mod-fg: #5e84f1;\n  --ytvc-member-fg: #2ba640;\n  --ytvc-deleted-fg: rgba(255, 255, 255, 0.45);\n  --ytvc-btn-bg: rgba(62, 166, 255, 0.92);\n  --ytvc-btn-fg: #0f0f0f;\n  --ytvc-scrollbar-thumb: rgba(168, 168, 168, 0.55);\n  --ytvc-scrollbar-track: transparent;\n}\n\n.ytvc-viewport {\n  position: absolute;\n  inset: 0;\n  overflow-y: auto;\n  overflow-x: hidden;\n  overscroll-behavior: contain;\n  overflow-anchor: auto;\n  scrollbar-width: thin;\n  scrollbar-color: var(--ytvc-scrollbar-thumb) var(--ytvc-scrollbar-track);\n}\n@supports not (scrollbar-color: auto) {\n  .ytvc-viewport {\n    scrollbar-width: auto;\n  }\n  .ytvc-viewport::-webkit-scrollbar {\n    width: 8px;\n  }\n  .ytvc-viewport::-webkit-scrollbar-thumb {\n    background: var(--ytvc-scrollbar-thumb);\n    border-radius: 4px;\n  }\n  .ytvc-viewport::-webkit-scrollbar-track {\n    background: var(--ytvc-scrollbar-track);\n  }\n}\n\n.ytvc-list {\n  width: 100%;\n}\n\n/* Individual Chat Row (normal flow + layout/style isolation, exact height on append) */\n.ytvc-row {\n  padding: var(--ytvc-row-py) var(--ytvc-row-px);\n  box-sizing: border-box;\n  contain: layout style;\n  word-wrap: break-word;\n  overflow-wrap: anywhere;\n}\n.ytvc-row:hover {\n  background: var(--ytvc-hover);\n}\n\n/* Normal text message layout */\n.ytvc-normal {\n  display: flex;\n  align-items: flex-start;\n  gap: var(--ytvc-avatar-gap);\n}\n#ytvc-root.ytvc-two-line .ytvc-normal {\n  align-items: center;\n}\n.ytvc-avatar {\n  width: var(--ytvc-avatar-size);\n  height: var(--ytvc-avatar-size);\n  border-radius: 50%;\n  flex: 0 0 var(--ytvc-avatar-size);\n  object-fit: cover;\n  margin-top: 1px;\n  background: rgba(128, 128, 128, 0.2);\n}\n#ytvc-root.ytvc-two-line .ytvc-avatar {\n  margin-top: 0;\n}\n#ytvc-root.ytvc-hide-avatars .ytvc-avatar {\n  display: none;\n}\n\n.ytvc-content {\n  flex: 1 1 auto;\n  min-width: 0;\n}\n\n.ytvc-meta {\n  display: inline;\n}\n#ytvc-root.ytvc-two-line .ytvc-meta {\n  display: block;\n  line-height: 1.15;\n  margin-bottom: 1px;\n}\n#ytvc-root.ytvc-two-line .ytvc-msg {\n  display: block;\n}\n\n.ytvc-time {\n  font-size: var(--ytvc-time-size);\n  color: var(--ytvc-muted);\n  margin-right: 4px;\n  font-variant-numeric: tabular-nums;\n}\n#ytvc-root.ytvc-hide-time .ytvc-time {\n  display: none;\n}\n\n.ytvc-author {\n  font-size: var(--ytvc-author-size);\n  font-weight: 500;\n  color: var(--ytvc-muted);\n  margin-right: 5px;\n}\n#ytvc-root.ytvc-hide-author .ytvc-author,\n#ytvc-root.ytvc-hide-author .ytvc-badge-icon,\n#ytvc-root.ytvc-hide-author .ytvc-badge-tag,\n#ytvc-root.ytvc-hide-author .ytvc-card-author {\n  display: none;\n}\n#ytvc-root.ytvc-hide-time.ytvc-hide-author .ytvc-meta {\n  display: none;\n}\n.ytvc-author-owner {\n  background: var(--ytvc-owner-bg);\n  color: var(--ytvc-owner-fg);\n  padding: 1px 5px;\n  border-radius: 3px;\n  font-weight: 700;\n}\n.ytvc-author-moderator {\n  color: var(--ytvc-mod-fg);\n  font-weight: 600;\n}\n.ytvc-author-member {\n  color: var(--ytvc-member-fg);\n  font-weight: 600;\n}\n\n.ytvc-badge-icon {\n  display: inline-block;\n  width: calc(var(--ytvc-author-size) * 1.08);\n  height: calc(var(--ytvc-author-size) * 1.08);\n  vertical-align: -2px;\n  margin-right: 4px;\n  object-fit: contain;\n}\n.ytvc-badge-tag {\n  display: inline-block;\n  font-size: calc(var(--ytvc-author-size) * 0.78);\n  font-weight: 700;\n  line-height: 1.2;\n  padding: 1px 4px;\n  border-radius: 3px;\n  margin-right: 4px;\n  vertical-align: 1px;\n  background: rgba(94, 132, 241, 0.18);\n  color: var(--ytvc-mod-fg);\n}\n\n.ytvc-msg {\n  font-size: var(--ytvc-msg-size);\n  color: var(--ytvc-fg);\n}\n.ytvc-deleted {\n  font-size: var(--ytvc-msg-size);\n  color: var(--ytvc-deleted-fg);\n  font-style: italic;\n}\n\n.ytvc-emoji {\n  width: calc(var(--ytvc-msg-size) * 1.48);\n  height: calc(var(--ytvc-msg-size) * 1.48);\n  vertical-align: -0.22em;\n  margin: 0 1px;\n  object-fit: contain;\n  display: inline-block;\n}\n\n/* Super Chat / Super Sticker / Membership Cards (compact & zero-shadow for minimal paint cost) */\n.ytvc-card {\n  border-radius: 4px;\n  overflow: hidden;\n  contain: layout style paint;\n}\n.ytvc-card .ytvc-avatar {\n  width: calc(var(--ytvc-avatar-size) * 0.85);\n  height: calc(var(--ytvc-avatar-size) * 0.85);\n  flex: 0 0 calc(var(--ytvc-avatar-size) * 0.85);\n  margin-top: 0;\n}\n.ytvc-card-header {\n  display: flex;\n  align-items: center;\n  gap: var(--ytvc-avatar-gap);\n  padding: 3px 8px;\n  font-weight: 600;\n  line-height: 1.2;\n}\n.ytvc-card-meta {\n  display: flex;\n  flex-direction: row;\n  align-items: baseline;\n  gap: 6px;\n  min-width: 0;\n  flex: 1 1 auto;\n}\n.ytvc-card-author {\n  font-size: var(--ytvc-author-size);\n  opacity: 0.92;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  min-width: 0;\n}\n.ytvc-card-amount {\n  font-size: var(--ytvc-msg-size);\n  font-weight: 700;\n  white-space: nowrap;\n  flex-shrink: 0;\n}\n.ytvc-card-body {\n  padding: 3px 8px 4px;\n  font-size: var(--ytvc-msg-size);\n  line-height: var(--ytvc-line-height);\n}\n.ytvc-sticker-img {\n  width: 30px;\n  height: 30px;\n  object-fit: contain;\n  flex-shrink: 0;\n}\n\n/* Floating Jump-to-Bottom Pill Button */\n.ytvc-scroll-btn {\n  position: absolute;\n  left: 50%;\n  bottom: 12px;\n  transform: translateX(-50%);\n  z-index: 10;\n  border: none;\n  border-radius: 999px;\n  padding: 6px 14px;\n  background: var(--ytvc-btn-bg);\n  color: var(--ytvc-btn-fg);\n  font-family: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  cursor: pointer;\n  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n}\n.ytvc-scroll-btn[hidden] {\n  display: none !important;\n}\n.ytvc-scroll-btn:hover {\n  filter: brightness(1.08);\n}\n";
 	// src/chat/virtual-chat.js
 	var VIRTUAL_CHAT_STYLE_ID = "ytvc-styles";
-	var OVERSCAN_PX = 240;
 	var BOTTOM_CLAMP_TOLERANCE_PX = 3;
 	var REENGAGE_BOTTOM_THRESHOLD_PX = 10;
 	var RESIZE_SCROLL_GRACE_MS = 300;
 	var FLOOD_THROTTLE_THRESHOLD = 18;
 	var FLOOD_BATCH_MS = 64;
 	var MAX_REPLAY_QUEUE = 4e3;
-	function createVirtualScrollModel({ maxHistory = 400, overscanPx = OVERSCAN_PX } = {}) {
+	function createChatHistoryModel({ maxHistory = 250, trimBatch = 50, pausedMaxHistory = 500 } = {}) {
 		let nextUid = 1;
 		const items = [];
-		const idToUid = /* @__PURE__ */ new Map();
-		let offsets = [0];
-		let dirtyOffsetFrom = 0;
-		function ensureOffsets() {
-			if (dirtyOffsetFrom > items.length) return;
-			if (offsets.length !== items.length + 1) offsets.length = items.length + 1;
-			if (dirtyOffsetFrom === 0) offsets[0] = 0;
-			for (let i = dirtyOffsetFrom; i < items.length; i++) offsets[i + 1] = offsets[i] + items[i].estHeight;
-			dirtyOffsetFrom = items.length + 1;
+		const idToEntry = /* @__PURE__ */ new Map();
+		const uidToEntry = /* @__PURE__ */ new Map();
+		function evictCount(count) {
+			if (count <= 0 || items.length === 0) return [];
+			const actual = Math.min(count, items.length);
+			const evicted = items.splice(0, actual);
+			for (let i = 0; i < evicted.length; i++) {
+				const entry = evicted[i];
+				uidToEntry.delete(entry.uid);
+				if (entry.id && idToEntry.get(entry.id) === entry) idToEntry.delete(entry.id);
+			}
+			return evicted;
 		}
 		function appendItems(newItems) {
-			if (!Array.isArray(newItems) || newItems.length === 0) return {
-				added: [],
-				evictedHeight: 0
-			};
+			if (!Array.isArray(newItems) || newItems.length === 0) return [];
 			const added = [];
-			const appendStartIdx = items.length;
 			for (let i = 0; i < newItems.length; i++) {
 				const raw = newItems[i];
 				if (!raw) continue;
-				if (raw.id && idToUid.has(raw.id)) continue;
+				if (raw.id && idToEntry.has(raw.id)) continue;
 				const uid = nextUid++;
 				const entry = Object.assign({}, raw, {
 					uid,
-					estHeight: Number.isFinite(raw.estHeight) && raw.estHeight > 12 ? raw.estHeight : 32,
-					measured: false,
 					deleted: Boolean(raw.deleted)
 				});
 				items.push(entry);
-				if (entry.id) idToUid.set(entry.id, uid);
+				uidToEntry.set(uid, entry);
+				if (entry.id) idToEntry.set(entry.id, entry);
 				added.push(entry);
 			}
-			if (added.length === 0) return {
-				added,
-				evictedHeight: 0
-			};
-			if (dirtyOffsetFrom > appendStartIdx) dirtyOffsetFrom = appendStartIdx;
-			let evictedHeight = 0;
-			if (items.length > maxHistory) {
-				const overflow = items.length - maxHistory;
-				for (let i = 0; i < overflow; i++) {
-					const evicted = items[i];
-					evictedHeight += evicted.estHeight;
-					if (evicted.id && idToUid.get(evicted.id) === evicted.uid) idToUid.delete(evicted.id);
-				}
-				items.splice(0, overflow);
-				dirtyOffsetFrom = 0;
-			}
-			ensureOffsets();
-			return {
-				added,
-				evictedHeight
-			};
-		}
-		function setItemHeight(index, measuredHeight) {
-			if (index < 0 || index >= items.length) return false;
-			const h = Math.max(20, Math.round(measuredHeight));
-			const item = items[index];
-			item.measured = true;
-			if (item.estHeight === h) return false;
-			item.estHeight = h;
-			if (dirtyOffsetFrom > index) dirtyOffsetFrom = index;
-			return true;
-		}
-		function getTotalHeight() {
-			ensureOffsets();
-			return offsets[items.length] || 0;
-		}
-		function getItemOffset(index) {
-			ensureOffsets();
-			return offsets[index] || 0;
+			return added;
 		}
 		/**
-		* Binary searches cumulative offsets to find `[startIndex, endIndex]` (inclusive)
-		* covering `[scrollTop - overscanPx, scrollTop + viewportHeight + overscanPx]`.
+		* Trims oldest items in batches using hysteresis so most live frames stay
+		* append-only. While the user is scrolled up reading (`paused: true`), trimming
+		* is deferred up to `pausedMaxHistory` so scroll position never jumps.
 		*/
-		function getVisibleRange(scrollTop, viewportHeight) {
-			const count = items.length;
-			if (count === 0) return {
-				start: 0,
-				end: -1
-			};
-			ensureOffsets();
-			const minTop = Math.max(0, scrollTop - overscanPx);
-			const maxBottom = Math.max(0, scrollTop + Math.max(0, viewportHeight) + overscanPx);
-			let lo = 0;
-			let hi = count - 1;
-			let start = count - 1;
-			while (lo <= hi) {
-				const mid = lo + hi >>> 1;
-				if (offsets[mid + 1] > minTop) {
-					start = mid;
-					hi = mid - 1;
-				} else lo = mid + 1;
+		function evictOverflow({ paused = false } = {}) {
+			if (paused) {
+				const hardCap = Math.max(maxHistory, pausedMaxHistory);
+				if (items.length <= hardCap) return [];
+				return evictCount(items.length - hardCap);
 			}
-			lo = start;
-			hi = count - 1;
-			let end = start;
-			while (lo <= hi) {
-				const mid = lo + hi >>> 1;
-				if (offsets[mid] < maxBottom) {
-					end = mid;
-					lo = mid + 1;
-				} else hi = mid - 1;
-			}
-			return {
-				start,
-				end
-			};
+			const triggerAt = maxHistory + Math.max(0, trimBatch);
+			if (items.length < triggerAt) return [];
+			return evictCount(items.length - maxHistory);
+		}
+		function trimToMax() {
+			if (items.length <= maxHistory) return [];
+			return evictCount(items.length - maxHistory);
+		}
+		function getByUid(uid) {
+			return uidToEntry.get(uid) || null;
 		}
 		function markDeletedById(targetId) {
-			if (!targetId) return false;
-			let changed = false;
-			for (let i = items.length - 1; i >= 0; i--) if (items[i].id === targetId && !items[i].deleted) {
-				items[i].deleted = true;
-				items[i].measured = false;
-				changed = true;
-				break;
-			}
-			return changed;
+			if (!targetId) return null;
+			const entry = idToEntry.get(targetId);
+			if (!entry || entry.deleted) return null;
+			entry.deleted = true;
+			return entry;
 		}
 		function markDeletedByAuthor(channelId) {
-			if (!channelId) return false;
-			let changed = false;
-			for (let i = 0; i < items.length; i++) if (items[i].authorExternalChannelId === channelId && !items[i].deleted) {
-				items[i].deleted = true;
-				items[i].measured = false;
-				changed = true;
+			if (!channelId) return [];
+			const changed = [];
+			for (let i = 0; i < items.length; i++) {
+				const entry = items[i];
+				if (entry.authorExternalChannelId === channelId && !entry.deleted) {
+					entry.deleted = true;
+					changed.push(entry);
+				}
 			}
 			return changed;
 		}
 		function replaceById(targetId, replacement) {
-			if (!targetId || !replacement) return false;
-			for (let i = items.length - 1; i >= 0; i--) if (items[i].id === targetId) {
-				const oldUid = items[i].uid;
-				items[i] = Object.assign({}, replacement, {
-					uid: oldUid,
-					estHeight: items[i].estHeight,
-					measured: false,
-					deleted: false
-				});
-				return true;
-			}
-			return false;
+			if (!targetId || !replacement) return null;
+			const existing = idToEntry.get(targetId);
+			if (!existing) return null;
+			const idx = items.indexOf(existing);
+			if (idx === -1) return null;
+			const updated = Object.assign({}, replacement, {
+				uid: existing.uid,
+				deleted: false
+			});
+			items[idx] = updated;
+			uidToEntry.set(updated.uid, updated);
+			if (existing.id && idToEntry.get(existing.id) === existing) idToEntry.delete(existing.id);
+			if (updated.id) idToEntry.set(updated.id, updated);
+			return updated;
 		}
 		function clear() {
 			items.length = 0;
-			idToUid.clear();
-			offsets = [0];
-			dirtyOffsetFrom = 0;
+			idToEntry.clear();
+			uidToEntry.clear();
 		}
 		return {
 			items,
 			appendItems,
-			setItemHeight,
-			ensureOffsets,
-			getTotalHeight,
-			getItemOffset,
-			getVisibleRange,
+			evictOverflow,
+			trimToMax,
+			getByUid,
 			markDeletedById,
 			markDeletedByAuthor,
 			replaceById,
@@ -775,6 +715,7 @@
 				img.alt = b.label || "";
 				img.title = b.label || "";
 				img.decoding = "async";
+				img.loading = "lazy";
 				img.referrerPolicy = "no-referrer";
 				container.appendChild(img);
 			} else if (b.type === "icon" && b.iconType === "MODERATOR") {
@@ -789,6 +730,7 @@
 	function populateRowElement(doc, rowEl, item) {
 		rowEl.textContent = "";
 		if (item.deleted) {
+			rowEl.className = "ytvc-row";
 			const wrap = doc.createElement("div");
 			wrap.className = "ytvc-normal ytvc-deleted";
 			wrap.textContent = "[削除されたメッセージ]";
@@ -796,6 +738,7 @@
 			return;
 		}
 		if (item.kind === "superchat" || item.kind === "supersticker" || item.kind === "membership") {
+			rowEl.className = "ytvc-row";
 			const card = doc.createElement("div");
 			card.className = "ytvc-card";
 			const header = doc.createElement("div");
@@ -831,6 +774,7 @@
 				sticker.src = item.stickerUrl;
 				sticker.alt = item.amount || "Super Sticker";
 				sticker.decoding = "async";
+				sticker.loading = "lazy";
 				sticker.referrerPolicy = "no-referrer";
 				header.appendChild(sticker);
 			}
@@ -846,6 +790,7 @@
 			rowEl.appendChild(card);
 			return;
 		}
+		rowEl.className = "ytvc-row";
 		const wrap = doc.createElement("div");
 		wrap.className = "ytvc-normal";
 		if (item.authorPhoto) {
@@ -883,11 +828,15 @@
 		wrap.appendChild(content);
 		rowEl.appendChild(wrap);
 	}
-	function createVirtualChatController({ doc = document, designSettings = null, onFlowMessages = null } = {}) {
-		const model = createVirtualScrollModel();
+	function createVirtualChatController({ doc = document, designSettings = null, onFlowMessages = null, maxHistory = 250, trimBatch = 50, pausedMaxHistory = 500 } = {}) {
+		const model = createChatHistoryModel({
+			maxHistory,
+			trimBatch,
+			pausedMaxHistory
+		});
 		let rootEl = null;
 		let viewportEl = null;
-		let spacerEl = null;
+		let listEl = null;
 		let scrollBtnEl = null;
 		let resizeObserver = null;
 		let mountObserver = null;
@@ -900,6 +849,7 @@
 		let wasHiddenBySize = false;
 		let autoScroll = true;
 		let needsBottomSnap = true;
+		let needsTrimToMax = false;
 		let lastScrollTop = 0;
 		let isMounted = false;
 		function normalizeDesign(raw) {
@@ -923,8 +873,8 @@
 			};
 		}
 		let design = normalizeDesign(designSettings);
-		const activeRows = /* @__PURE__ */ new Map();
-		const rowPool = [];
+		const rowByUid = /* @__PURE__ */ new Map();
+		const dirtyUids = /* @__PURE__ */ new Set();
 		let pendingAdds = [];
 		let pendingRender = false;
 		let renderRafId = 0;
@@ -948,19 +898,6 @@
 			styleEl.textContent = virtual_chat_default;
 			(doc.head || doc.documentElement).appendChild(styleEl);
 		}
-		function acquireRowEl() {
-			if (rowPool.length > 0) return rowPool.pop();
-			const row = doc.createElement("div");
-			row.className = "ytvc-row";
-			return row;
-		}
-		function releaseRowEl(el) {
-			el.remove();
-			if (rowPool.length < 48) {
-				el.textContent = "";
-				rowPool.push(el);
-			}
-		}
 		function getNowMs() {
 			return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
 		}
@@ -971,18 +908,14 @@
 		function clearResizeGraceOnUserInput() {
 			lastViewportResizeAt = 0;
 		}
-		function getBottomScrollTop(totalHeight, vh) {
-			const contentH = Math.max(viewportEl?.scrollHeight || 0, totalHeight || 0);
-			return Math.max(0, contentH - Math.max(0, vh || 0));
+		function getBottomScrollTop() {
+			if (!viewportEl) return 0;
+			const vh = viewportEl.clientHeight || viewportHeight || 0;
+			return Math.max(0, (viewportEl.scrollHeight || 0) - vh);
 		}
-		function setViewportScrollTop(nextTop) {
+		function snapToBottom() {
 			if (!viewportEl) return;
-			const clamped = Math.max(0, nextTop);
-			if (Math.abs(viewportEl.scrollTop - clamped) < .5) {
-				lastScrollTop = viewportEl.scrollTop;
-				return;
-			}
-			viewportEl.scrollTop = clamped;
+			viewportEl.scrollTop = viewportEl.scrollHeight;
 			lastScrollTop = viewportEl.scrollTop;
 		}
 		function syncDesignToRoot() {
@@ -1008,9 +941,9 @@
 			syncDesignToRoot();
 			viewportEl = doc.createElement("div");
 			viewportEl.className = "ytvc-viewport";
-			spacerEl = doc.createElement("div");
-			spacerEl.className = "ytvc-spacer";
-			viewportEl.appendChild(spacerEl);
+			listEl = doc.createElement("div");
+			listEl.className = "ytvc-list";
+			viewportEl.appendChild(listEl);
 			scrollBtnEl = doc.createElement("button");
 			scrollBtnEl.type = "button";
 			scrollBtnEl.className = "ytvc-scroll-btn";
@@ -1019,11 +952,9 @@
 			scrollBtnEl.addEventListener("click", () => {
 				autoScroll = true;
 				needsBottomSnap = true;
+				if (model.items.length > maxHistory) needsTrimToMax = true;
 				scrollBtnEl.hidden = true;
-				if (viewportEl) {
-					const vh = viewportEl.clientHeight || viewportHeight;
-					setViewportScrollTop(getBottomScrollTop(model.getTotalHeight(), vh));
-				}
+				snapToBottom();
 				scheduleRender();
 			});
 			viewportEl.addEventListener("pointerdown", clearResizeGraceOnUserInput, { passive: true });
@@ -1034,7 +965,7 @@
 				clearResizeGraceOnUserInput();
 				if (!viewportEl || e.deltaY >= 0 || !autoScroll) return;
 				const vh = viewportEl.clientHeight || viewportHeight;
-				if (!(Math.max(viewportEl.scrollHeight || 0, model.getTotalHeight()) > vh + 2)) return;
+				if (!((viewportEl.scrollHeight || 0) > vh + 2)) return;
 				autoScroll = false;
 				needsBottomSnap = false;
 				if (scrollBtnEl) scrollBtnEl.hidden = false;
@@ -1047,9 +978,11 @@
 				lastScrollTop = curScrollTop;
 				const curClientH = viewportEl.clientHeight;
 				const heightChanged = curClientH !== (lastScrollClientHeight || viewportHeight);
-				if (heightChanged) markViewportResized(curClientH);
-				const vh = curClientH || viewportHeight;
-				const distFromBottom = getBottomScrollTop(model.getTotalHeight(), vh) - curScrollTop;
+				if (heightChanged) {
+					markViewportResized(curClientH);
+					viewportHeight = curClientH;
+				}
+				const distFromBottom = getBottomScrollTop() - curScrollTop;
 				const withinResizeGrace = heightChanged || lastViewportResizeAt > 0 && now - lastViewportResizeAt < RESIZE_SCROLL_GRACE_MS;
 				if (autoScroll && withinResizeGrace) {
 					needsBottomSnap = true;
@@ -1066,9 +999,13 @@
 					if (!autoScroll) {
 						autoScroll = true;
 						if (scrollBtnEl) scrollBtnEl.hidden = true;
+						if (model.items.length > maxHistory) {
+							needsTrimToMax = true;
+							needsBottomSnap = true;
+							scheduleRender();
+						}
 					}
 				}
-				scheduleRender();
 			}, { passive: true });
 			rootEl.appendChild(viewportEl);
 			rootEl.appendChild(scrollBtnEl);
@@ -1164,8 +1101,7 @@
 					const restoredFromHidden = wasHiddenBySize;
 					wasHiddenBySize = false;
 					const heightChanged = nextH !== viewportHeight;
-					const widthChanged = nextW > 0 && nextW !== viewportWidth;
-					if (heightChanged || widthChanged || restoredFromHidden) {
+					if (heightChanged || nextW > 0 && nextW !== viewportWidth || restoredFromHidden) {
 						if (heightChanged || restoredFromHidden) markViewportResized(nextH);
 						viewportHeight = nextH;
 						if (nextW > 0) viewportWidth = nextW;
@@ -1173,9 +1109,8 @@
 							autoScroll = true;
 							needsBottomSnap = true;
 							if (scrollBtnEl) scrollBtnEl.hidden = true;
+							scheduleRender();
 						}
-						if (widthChanged || restoredFromHidden) for (let i = 0; i < model.items.length; i++) model.items[i].measured = false;
-						scheduleRender();
 					}
 				});
 				resizeObserver.observe(viewportEl);
@@ -1186,20 +1121,17 @@
 		function startMountWatcher() {
 			if (!mountIntoHost()) startBootstrapMountObserver();
 		}
-		function flushPendingAdds() {
-			if (pendingAdds.length === 0) return;
-			const incoming = pendingAdds;
-			pendingAdds = [];
-			const { added, evictedHeight } = model.appendItems(incoming);
-			if (added.length > 0 && autoScroll) needsBottomSnap = true;
-			if (!autoScroll && evictedHeight > 0 && viewportEl) setViewportScrollTop(Math.max(0, viewportEl.scrollTop - evictedHeight));
+		function enqueuePendingAdds(items) {
+			if (!items || items.length === 0) return;
+			pendingAdds.push(...items);
+			const pendingCap = autoScroll ? maxHistory + Math.max(0, trimBatch) : pausedMaxHistory;
+			if (pendingAdds.length > pendingCap) pendingAdds = pendingAdds.slice(pendingAdds.length - maxHistory);
 		}
 		function renderFrame() {
 			renderRafId = 0;
 			pendingRender = false;
-			flushPendingAdds();
 			if (rootEl && !rootEl.isConnected) mountIntoHost();
-			if (!isMounted || !viewportEl || !spacerEl || doc.hidden) return;
+			if (!isMounted || !viewportEl || !listEl || doc.hidden) return;
 			const liveViewportH = viewportEl.clientHeight;
 			if (liveViewportH <= 0) {
 				wasHiddenBySize = true;
@@ -1210,83 +1142,48 @@
 				viewportHeight = liveViewportH;
 				if (autoScroll) needsBottomSnap = true;
 			} else if (lastScrollClientHeight === 0) lastScrollClientHeight = liveViewportH;
-			const totalBefore = model.getTotalHeight();
-			spacerEl.style.height = `${totalBefore}px`;
+			if (pendingAdds.length > 0) {
+				const incoming = pendingAdds;
+				pendingAdds = [];
+				const added = model.appendItems(incoming);
+				if (added.length > 0) {
+					const frag = doc.createDocumentFragment();
+					for (let i = 0; i < added.length; i++) {
+						const item = added[i];
+						const rowEl = doc.createElement("div");
+						populateRowElement(doc, rowEl, item);
+						rowByUid.set(item.uid, rowEl);
+						frag.appendChild(rowEl);
+					}
+					listEl.appendChild(frag);
+					if (autoScroll) needsBottomSnap = true;
+				}
+			}
+			if (dirtyUids.size > 0) {
+				for (const uid of dirtyUids) {
+					const rowEl = rowByUid.get(uid);
+					const item = model.getByUid(uid);
+					if (rowEl && item) populateRowElement(doc, rowEl, item);
+				}
+				dirtyUids.clear();
+			}
+			const evicted = needsTrimToMax ? model.trimToMax() : model.evictOverflow({ paused: !autoScroll });
+			needsTrimToMax = false;
+			if (evicted.length > 0) {
+				for (let i = 0; i < evicted.length; i++) {
+					const uid = evicted[i].uid;
+					const rowEl = rowByUid.get(uid);
+					if (rowEl) {
+						rowEl.remove();
+						rowByUid.delete(uid);
+					}
+				}
+				if (autoScroll) needsBottomSnap = true;
+			}
 			if (autoScroll && needsBottomSnap) {
 				needsBottomSnap = false;
-				setViewportScrollTop(getBottomScrollTop(totalBefore, viewportHeight));
+				snapToBottom();
 			} else if (autoScroll) lastScrollTop = viewportEl.scrollTop;
-			const scrollTop = viewportEl.scrollTop;
-			const { start, end } = model.getVisibleRange(scrollTop, viewportHeight);
-			const neededUids = /* @__PURE__ */ new Set();
-			const newlyMeasured = [];
-			const frag = doc.createDocumentFragment();
-			for (let i = start; i <= end; i++) {
-				const item = model.items[i];
-				if (!item) continue;
-				neededUids.add(item.uid);
-				const y = model.getItemOffset(i);
-				let record = activeRows.get(item.uid);
-				if (!record) {
-					const el = acquireRowEl();
-					populateRowElement(doc, el, item);
-					el.style.transform = `translate3d(0, ${y}px, 0)`;
-					frag.appendChild(el);
-					record = {
-						el,
-						y,
-						deleted: item.deleted
-					};
-					activeRows.set(item.uid, record);
-					newlyMeasured.push({
-						index: i,
-						el
-					});
-				} else {
-					if (record.deleted !== item.deleted) {
-						populateRowElement(doc, record.el, item);
-						record.deleted = item.deleted;
-						newlyMeasured.push({
-							index: i,
-							el: record.el
-						});
-					} else if (!item.measured) newlyMeasured.push({
-						index: i,
-						el: record.el
-					});
-					if (record.y !== y) {
-						record.el.style.transform = `translate3d(0, ${y}px, 0)`;
-						record.y = y;
-					}
-				}
-			}
-			if (frag.childNodes.length > 0) spacerEl.appendChild(frag);
-			for (const [uid, record] of activeRows.entries()) if (!neededUids.has(uid)) {
-				releaseRowEl(record.el);
-				activeRows.delete(uid);
-			}
-			let heightsChanged = false;
-			for (let i = 0; i < newlyMeasured.length; i++) {
-				const { index, el } = newlyMeasured[i];
-				const h = el.offsetHeight;
-				if (h > 0 && model.setItemHeight(index, h)) heightsChanged = true;
-			}
-			if (heightsChanged) {
-				const totalAfter = model.getTotalHeight();
-				spacerEl.style.height = `${totalAfter}px`;
-				for (let i = start; i <= end; i++) {
-					const item = model.items[i];
-					if (!item) continue;
-					const record = activeRows.get(item.uid);
-					if (!record) continue;
-					const nextY = model.getItemOffset(i);
-					if (record.y !== nextY) {
-						record.el.style.transform = `translate3d(0, ${nextY}px, 0)`;
-						record.y = nextY;
-					}
-				}
-				if (autoScroll) setViewportScrollTop(getBottomScrollTop(totalAfter, viewportHeight));
-			}
 			if (scrollBtnEl) scrollBtnEl.hidden = autoScroll;
 		}
 		function scheduleRender() {
@@ -1412,7 +1309,7 @@
 				replayCursor++;
 			}
 			if (panelItems.length > 0) {
-				pendingAdds.push(...panelItems);
+				enqueuePendingAdds(panelItems);
 				scheduleRender();
 			}
 			if (flowCandidates.length > 0) emitToFlowChat(flowCandidates.length > MAX_REPLAY_FLOW_BURST ? flowCandidates.slice(flowCandidates.length - MAX_REPLAY_FLOW_BURST) : flowCandidates);
@@ -1452,17 +1349,19 @@
 			replaySeenIds.clear();
 			flowSeenIds.clear();
 			pendingAdds = [];
+			dirtyUids.clear();
 			model.clear();
-			for (const record of activeRows.values()) releaseRowEl(record.el);
-			activeRows.clear();
+			rowByUid.clear();
+			if (listEl) listEl.textContent = "";
 			autoScroll = true;
 			needsBottomSnap = true;
+			needsTrimToMax = false;
 			scheduleRender();
 		}
 		function handleInterceptedPayload(payload) {
 			if (!payload) return;
 			if (payload.adds && payload.adds.length > 0) {
-				pendingAdds.push(...payload.adds);
+				enqueuePendingAdds(payload.adds);
 				scheduleRender();
 				if (payload.isInitial) for (let i = 0; i < payload.adds.length; i++) {
 					const id = getFlowDedupeId(payload.adds[i]);
@@ -1486,7 +1385,7 @@
 						} else futureEntries.push(entry);
 					}
 					if (pastItems.length > 0) {
-						pendingAdds.push(...pastItems);
+						enqueuePendingAdds(pastItems);
 						scheduleRender();
 					}
 					if (futureEntries.length > 0) enqueueReplayEntries(futureEntries);
@@ -1506,20 +1405,35 @@
 				}
 			}
 			let mutatedExisting = false;
-			if (payload.deletesById) {
-				for (let i = 0; i < payload.deletesById.length; i++) if (model.markDeletedById(payload.deletesById[i])) mutatedExisting = true;
+			if (payload.deletesById) for (let i = 0; i < payload.deletesById.length; i++) {
+				const updated = model.markDeletedById(payload.deletesById[i]);
+				if (updated) {
+					dirtyUids.add(updated.uid);
+					mutatedExisting = true;
+				}
 			}
-			if (payload.deletesByAuthor) {
-				for (let i = 0; i < payload.deletesByAuthor.length; i++) if (model.markDeletedByAuthor(payload.deletesByAuthor[i])) mutatedExisting = true;
+			if (payload.deletesByAuthor) for (let i = 0; i < payload.deletesByAuthor.length; i++) {
+				const updatedList = model.markDeletedByAuthor(payload.deletesByAuthor[i]);
+				for (let j = 0; j < updatedList.length; j++) {
+					dirtyUids.add(updatedList[j].uid);
+					mutatedExisting = true;
+				}
 			}
 			if (payload.replacements) for (let i = 0; i < payload.replacements.length; i++) {
 				const rep = payload.replacements[i];
-				if (model.replaceById(rep.targetItemId, rep.item)) mutatedExisting = true;
+				const updated = model.replaceById(rep.targetItemId, rep.item);
+				if (updated) {
+					dirtyUids.add(updated.uid);
+					mutatedExisting = true;
+				}
 			}
 			if (mutatedExisting) scheduleRender();
 		}
 		const onVisibilityChange = () => {
-			if (!doc.hidden) scheduleRender();
+			if (!doc.hidden) {
+				if (autoScroll) needsBottomSnap = true;
+				scheduleRender();
+			}
 		};
 		doc.addEventListener("visibilitychange", onVisibilityChange, { passive: true });
 		function applyDesignSettings(nextSettings) {
@@ -1528,9 +1442,8 @@
 			const changed = next.fontFamily !== design.fontFamily || next.hideAvatars !== design.hideAvatars || next.avatarSize !== design.avatarSize || next.twoLine !== design.twoLine || next.showTime !== design.showTime || next.showAuthor !== design.showAuthor || next.timeFontSize !== design.timeFontSize || next.authorFontSize !== design.authorFontSize || next.messageFontSize !== design.messageFontSize || next.rowPaddingY !== design.rowPaddingY || next.rowPaddingX !== design.rowPaddingX || next.avatarGap !== design.avatarGap || next.lineHeight !== design.lineHeight;
 			design = next;
 			syncDesignToRoot();
-			if (changed) {
-				for (let i = 0; i < model.items.length; i++) model.items[i].measured = false;
-				if (autoScroll) needsBottomSnap = true;
+			if (changed && autoScroll) {
+				needsBottomSnap = true;
 				scheduleRender();
 			}
 		}
@@ -1542,9 +1455,10 @@
 				viewportHeight = liveH;
 				wasHiddenBySize = false;
 			}
-			if (autoScroll) needsBottomSnap = true;
-			for (let i = 0; i < model.items.length; i++) model.items[i].measured = false;
-			scheduleRender();
+			if (autoScroll) {
+				needsBottomSnap = true;
+				scheduleRender();
+			}
 		}
 		function start() {
 			if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", startMountWatcher, { once: true });
@@ -1570,6 +1484,8 @@
 			doc.removeEventListener("visibilitychange", onVisibilityChange);
 			doc.documentElement?.classList.remove("ytvc-active");
 			rootEl?.remove();
+			rowByUid.clear();
+			dirtyUids.clear();
 			isMounted = false;
 		}
 		return {
@@ -1582,8 +1498,7 @@
 			refreshViewport,
 			getStats: () => ({
 				historyCount: model.items.length,
-				renderedDomRows: activeRows.size,
-				pooledRows: rowPool.length,
+				renderedDomRows: rowByUid.size,
 				lastFlowSentAt
 			})
 		};
@@ -2301,10 +2216,6 @@
 		return result;
 	}
 	// src/chat/chat-data-parser.js
-	var DEFAULT_ROW_HEIGHT_NORMAL = 32;
-	var DEFAULT_ROW_HEIGHT_SUPERCHAT = 74;
-	var DEFAULT_ROW_HEIGHT_SUPERSTICKER = 82;
-	var DEFAULT_ROW_HEIGHT_MEMBERSHIP = 62;
 	/**
 	* Downscales YouTube avatar URLs to 32px so Virtual Chat downloads minimal bytes.
 	*/
@@ -2399,7 +2310,6 @@
 				timestampText: formatTimestampText(r),
 				timestampUsec: r.timestampUsec ? Number(r.timestampUsec) : 0,
 				runs,
-				estHeight: DEFAULT_ROW_HEIGHT_NORMAL,
 				flowMsg: {
 					kind: "normal",
 					runs
@@ -2432,7 +2342,6 @@
 				headerTextColor,
 				bodyTextColor,
 				runs,
-				estHeight: runs.length > 0 ? DEFAULT_ROW_HEIGHT_SUPERCHAT : 46,
 				flowMsg: {
 					kind: "superchat",
 					amount,
@@ -2467,7 +2376,6 @@
 				headerTextColor: bodyTextColor,
 				bodyTextColor,
 				runs: [],
-				estHeight: DEFAULT_ROW_HEIGHT_SUPERSTICKER,
 				flowMsg: {
 					kind: "supersticker",
 					amount,
@@ -2502,7 +2410,6 @@
 				headerTextColor: "#ffffff",
 				bodyTextColor: "#ffffff",
 				runs,
-				estHeight: DEFAULT_ROW_HEIGHT_MEMBERSHIP,
 				flowMsg: {
 					kind: "membership",
 					badgeText,
@@ -2534,7 +2441,6 @@
 				headerTextColor: "#ffffff",
 				bodyTextColor: "#ffffff",
 				runs,
-				estHeight: DEFAULT_ROW_HEIGHT_MEMBERSHIP,
 				flowMsg: {
 					kind: "membership",
 					badgeText: "ギフト",
@@ -2565,7 +2471,6 @@
 				headerTextColor: "#ffffff",
 				bodyTextColor: "#ffffff",
 				runs,
-				estHeight: DEFAULT_ROW_HEIGHT_MEMBERSHIP,
 				flowMsg: {
 					kind: "membership",
 					badgeText: "メンバー",
@@ -6466,7 +6371,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 					valEl
 				};
 			}
-			const optVirtualChat = buildOptimizerSwitchRow("optVirtualChat", "軽量バーチャルチャット", "Polymer チャット描画を停止し、バーチャルスクロール独自チャットに置換＋弾幕へ直接連携します（切替時にチャット欄のみ自動で切り替わります）。");
+			const optVirtualChat = buildOptimizerSwitchRow("optVirtualChat", "軽量独自チャット", "Polymer チャット描画を停止し、軽量な独自 DOM リストへ置換＋弾幕へ直接連携します（切替時にチャット欄のみ自動で切り替わります）。");
 			const optCpuTamer = buildOptimizerSwitchRow("optCpuTamer", "CPU タイマー最適化", "YouTube 全体の setTimeout / setInterval を描画フレーム（rAF）へ統合し、バックグラウンドタブの負荷を大幅に抑制します。");
 			const optResourceLocks = buildOptimizerSwitchRow("optResourceLocks", "リソースロック解除", "Web Locks の保持を回避し、非アクティブ時に待機 IndexedDB を閉じてブラウザのタブスリープを有効化します。");
 			const optRenderLite = buildOptimizerSwitchRow("optRenderLite", "描画・メモリ軽量化", "アンビエント（背景発光）描画停止・画面外コメント/関連動画の遅延描画・視聴者数アニメ停止・背景タブのアニメ凍結を行います。");

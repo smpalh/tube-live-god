@@ -6,7 +6,7 @@ import {
   parseVirtualChatItem,
 } from '../src/chat/chat-data-parser.js';
 import { installLiveChatInterceptor } from '../src/chat/chat-interceptor.js';
-import { createVirtualChatController, createVirtualScrollModel } from '../src/chat/virtual-chat.js';
+import { createChatHistoryModel, createVirtualChatController } from '../src/chat/virtual-chat.js';
 import { installCpuTamer } from '../src/optimizer/cpu-tamer.js';
 import { installRenderLiteOptimizer } from '../src/optimizer/engine-tamer.js';
 import { installResourceLocksUnholder } from '../src/optimizer/resource-locks.js';
@@ -232,54 +232,81 @@ describe('virtual chat data parser & action stripper', () => {
   });
 });
 
-describe('virtual scroll ring buffer model', () => {
-  it('computes visible range via binary search and updates offsets on height measurement', () => {
-    const model = createVirtualScrollModel({ maxHistory: 100, overscanPx: 40 });
-    const batch = Array.from({ length: 50 }, (_, idx) => ({
-      id: `msg-${idx}`,
-      estHeight: 40,
-      kind: 'normal',
-      runs: [{ t: 'text', v: `line ${idx}` }],
-    }));
+describe('lightweight chat history model', () => {
+  it('deduplicates ids, batch-trims with hysteresis, and defers trimming while paused', () => {
+    const model = createChatHistoryModel({ maxHistory: 5, trimBatch: 3, pausedMaxHistory: 10 });
+    const added1 = model.appendItems([
+      { id: '1', kind: 'normal' },
+      { id: '2', kind: 'normal' },
+      { id: '2', kind: 'normal' }, // duplicate ignored
+      { id: '3', kind: 'normal' },
+      { id: '4', kind: 'normal' },
+      { id: '5', kind: 'normal' },
+      { id: '6', kind: 'normal' },
+      { id: '7', kind: 'normal' },
+    ]);
+    expect(added1).toHaveLength(7);
+    expect(model.items).toHaveLength(7);
 
-    const { added, evictedHeight } = model.appendItems(batch);
-    expect(added).toHaveLength(50);
-    expect(evictedHeight).toBe(0);
-    expect(model.getTotalHeight()).toBe(2000);
+    // Below maxHistory + trimBatch (8) -> no trim yet (keeps frames append-only)
+    expect(model.evictOverflow({ paused: false })).toEqual([]);
 
-    // Viewport [400..600] with 40px overscan -> [360..640] => indices 9..15
-    const range = model.getVisibleRange(400, 200);
-    expect(range).toEqual({ start: 9, end: 15 });
+    // Adding 1 more hits 8 -> batch trims oldest 3 back down to maxHistory (5)
+    model.appendItems([{ id: '8', kind: 'normal' }]);
+    const evicted = model.evictOverflow({ paused: false });
+    expect(evicted.map((x) => x.id)).toEqual(['1', '2', '3']);
+    expect(model.items.map((x) => x.id)).toEqual(['4', '5', '6', '7', '8']);
 
-    // Update row 10 from 40px to 100px (+60px)
-    expect(model.setItemHeight(10, 100)).toBe(true);
-    expect(model.getTotalHeight()).toBe(2060);
-    expect(model.getItemOffset(11)).toBe(500);
+    // While paused (scrolled up), trimming is deferred up to pausedMaxHistory (10)
+    model.appendItems([
+      { id: '9', kind: 'normal' },
+      { id: '10', kind: 'normal' },
+      { id: '11', kind: 'normal' },
+      { id: '12', kind: 'normal' },
+    ]);
+    // 9 items (<= 10) -> still no trim while paused
+    expect(model.evictOverflow({ paused: true })).toEqual([]);
+    expect(model.items).toHaveLength(9);
+
+    // Crossing pausedMaxHistory (10) -> caps cleanly at 10
+    model.appendItems([
+      { id: '13', kind: 'normal' },
+      { id: '14', kind: 'normal' },
+    ]);
+    const pausedEvicted = model.evictOverflow({ paused: true });
+    expect(pausedEvicted.map((x) => x.id)).toEqual(['4']);
+    expect(model.items).toHaveLength(10);
+
+    // Returning to bottom calls trimToMax() -> trims back down to 5
+    const resumedEvicted = model.trimToMax();
+    expect(resumedEvicted).toHaveLength(5);
+    expect(model.items.map((x) => x.id)).toEqual(['10', '11', '12', '13', '14']);
   });
 
-  it('evicts oldest rows beyond maxHistory, reports evictedHeight, and deduplicates ids', () => {
-    const model = createVirtualScrollModel({ maxHistory: 5, overscanPx: 0 });
+  it('supports O(1) deletion and replacement by id and bulk deletion by author', () => {
+    const model = createChatHistoryModel({ maxHistory: 20, trimBatch: 5 });
     model.appendItems([
-      { id: '1', estHeight: 30 },
-      { id: '2', estHeight: 50 },
-      { id: '2', estHeight: 50 }, // duplicate ignored
-      { id: '3', estHeight: 40 },
+      { id: 'a1', authorExternalChannelId: 'ch-a', kind: 'normal', runs: [{ t: 'text', v: 'hi' }] },
+      { id: 'b1', authorExternalChannelId: 'ch-b', kind: 'normal', runs: [{ t: 'text', v: 'yo' }] },
+      { id: 'a2', authorExternalChannelId: 'ch-a', kind: 'normal', runs: [{ t: 'text', v: 'ok' }] },
     ]);
-    expect(model.items).toHaveLength(3);
 
-    const res = model.appendItems([
-      { id: '4', estHeight: 30 },
-      { id: '5', estHeight: 30 },
-      { id: '6', estHeight: 30 },
-      { id: '7', estHeight: 30 },
-    ]);
-    // 2 oldest items ('1' = 30px, '2' = 50px) evicted
-    expect(model.items.map((x) => x.id)).toEqual(['3', '4', '5', '6', '7']);
-    expect(res.evictedHeight).toBe(80);
-    expect(model.getTotalHeight()).toBe(160);
+    const delOne = model.markDeletedById('b1');
+    expect(delOne?.deleted).toBe(true);
+    expect(model.getByUid(delOne.uid)?.deleted).toBe(true);
+    expect(model.markDeletedById('b1')).toBeNull();
 
-    expect(model.markDeletedById('5')).toBe(true);
-    expect(model.items.find((x) => x.id === '5').deleted).toBe(true);
+    const delAuthor = model.markDeletedByAuthor('ch-a');
+    expect(delAuthor.map((x) => x.id)).toEqual(['a1', 'a2']);
+
+    const replaced = model.replaceById('b1', {
+      id: 'b1',
+      kind: 'normal',
+      runs: [{ t: 'text', v: 'edited' }],
+    });
+    expect(replaced?.uid).toBe(delOne.uid);
+    expect(replaced?.deleted).toBe(false);
+    expect(replaced?.runs[0].v).toBe('edited');
   });
 });
 
@@ -562,18 +589,12 @@ describe('virtual chat auto-scroll stability', () => {
   function createMockVirtualChatDom({
     initialViewportHeight = 500,
     initialViewportWidth = 360,
+    rowHeightPx = 32,
   } = {}) {
-    const createStyleObj = (onHeightChange) => {
+    const createStyleObj = () => {
       const props = new Map();
       return {
-        _height: '',
-        get height() {
-          return this._height;
-        },
-        set height(val) {
-          this._height = String(val);
-          if (onHeightChange) onHeightChange(this._height);
-        },
+        height: '',
         transform: '',
         backgroundColor: '',
         color: '',
@@ -587,26 +608,36 @@ describe('virtual chat auto-scroll stability', () => {
     };
 
     let viewportEl = null;
+    let listEl = null;
     let scrollBtnEl = null;
-    let spacerHeightPx = 0;
 
     function createNode(tagName) {
       const listeners = new Map();
       const classes = new Set();
       let _scrollTop = 0;
+      let _textContent = '';
       const node = {
         tagName: String(tagName || 'DIV').toUpperCase(),
         id: '',
         className: '',
-        textContent: '',
         hidden: false,
         isConnected: false,
         parentElement: null,
         childNodes: [],
         children: [],
-        offsetHeight: 32,
+        offsetHeight: rowHeightPx,
         clientHeight: initialViewportHeight,
         clientWidth: initialViewportWidth,
+        get textContent() {
+          return _textContent;
+        },
+        set textContent(val) {
+          _textContent = String(val ?? '');
+          if (_textContent === '') {
+            node.childNodes.length = 0;
+            node.children.length = 0;
+          }
+        },
         classList: {
           add(...cls) {
             cls.forEach((c) => classes.add(c));
@@ -622,19 +653,11 @@ describe('virtual chat auto-scroll stability', () => {
             return classes.has(c);
           },
         },
-        style: createStyleObj((h) => {
-          if (node.className === 'ytvc-spacer') {
-            spacerHeightPx = parseFloat(h) || 0;
-            if (viewportEl) {
-              const maxTop = Math.max(0, viewportEl.scrollHeight - viewportEl.clientHeight);
-              if (_scrollTop > maxTop) _scrollTop = maxTop;
-              if (viewportEl.scrollTop > maxTop) viewportEl.scrollTop = maxTop;
-            }
-          }
-        }),
+        style: createStyleObj(),
         get scrollHeight() {
           if (node === viewportEl) {
-            return Math.max(node.clientHeight, spacerHeightPx);
+            const listH = (listEl ? listEl.children.length : 0) * rowHeightPx;
+            return Math.max(node.clientHeight, listH);
           }
           return 0;
         },
@@ -651,13 +674,17 @@ describe('virtual chat auto-scroll stability', () => {
               node.appendChild(c);
             }
             child.childNodes.length = 0;
+            child.children.length = 0;
             return child;
           }
           child.parentElement = node;
           child.isConnected = node.isConnected;
           node.childNodes.push(child);
-          node.children.push(child);
+          if (child.tagName !== '#TEXT') {
+            node.children.push(child);
+          }
           if (child.className === 'ytvc-viewport') viewportEl = child;
+          if (child.className === 'ytvc-list') listEl = child;
           if (child.className === 'ytvc-scroll-btn') scrollBtnEl = child;
           return child;
         },
@@ -740,6 +767,7 @@ describe('virtual chat auto-scroll stability', () => {
       itemList,
       waitFrame,
       getViewport: () => viewportEl,
+      getList: () => listEl,
       getScrollBtn: () => scrollBtnEl,
     };
   }
@@ -912,6 +940,73 @@ describe('virtual chat auto-scroll stability', () => {
     viewport.scrollTop = 812; // 41 * 32 - 500
     viewport.dispatchEvent('scroll');
     expect(scrollBtn.hidden).toBe(true);
+
+    vc.destroy();
+  });
+
+  it('batch-trims DOM rows with hysteresis, pauses trimming while scrolled up, and trims on resume', async () => {
+    const env = createMockVirtualChatDom({ initialViewportHeight: 200 });
+    const vc = createVirtualChatController({
+      doc: env.doc,
+      maxHistory: 20,
+      trimBatch: 5,
+      pausedMaxHistory: 35,
+    });
+    vc.start();
+    await env.waitFrame();
+
+    const viewport = env.getViewport();
+    const list = env.getList();
+    const makeBatch = (start, count) =>
+      Array.from({ length: count }, (_, idx) => ({
+        id: `t-${start + idx}`,
+        kind: 'normal',
+        authorName: 'User',
+        runs: [{ t: 'text', v: `msg ${start + idx}` }],
+      }));
+
+    // 24 messages (< 20 + 5 = 25): stays append-only without trimming yet
+    vc.handleInterceptedPayload({
+      source: 'get_live_chat',
+      isInitial: false,
+      adds: makeBatch(0, 24),
+      replayAdds: [],
+    });
+    await env.waitFrame();
+    expect(list.children).toHaveLength(24);
+    expect(vc.getStats().renderedDomRows).toBe(24);
+
+    // 1 more hits 25 -> trims oldest 5 in a single batch down to 20
+    vc.handleInterceptedPayload({
+      source: 'get_live_chat',
+      isInitial: false,
+      adds: makeBatch(24, 1),
+      replayAdds: [],
+    });
+    await env.waitFrame();
+    expect(list.children).toHaveLength(20);
+    expect(vc.getStats().historyCount).toBe(20);
+
+    // Scroll up to pause auto-scroll -> new messages do NOT trim while below pausedMaxHistory (35)
+    viewport.scrollTop = Math.max(0, viewport.scrollTop - 40);
+    viewport.dispatchEvent('scroll');
+    const pausedScrollTop = viewport.scrollTop;
+
+    vc.handleInterceptedPayload({
+      source: 'get_live_chat',
+      isInitial: false,
+      adds: makeBatch(25, 10),
+      replayAdds: [],
+    });
+    await env.waitFrame();
+    expect(list.children).toHaveLength(30);
+    expect(viewport.scrollTop).toBe(pausedScrollTop);
+
+    // Clicking "↓ 新着メッセージ" resumes auto-scroll and trims excess back down to 20
+    env.getScrollBtn().dispatchEvent('click');
+    await env.waitFrame();
+    expect(list.children).toHaveLength(20);
+    expect(viewport.scrollTop).toBe(20 * 32 - 200);
 
     vc.destroy();
   });

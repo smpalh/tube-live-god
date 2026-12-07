@@ -11,7 +11,9 @@ export const MAX_WAAPI_DELAY_MS = 600;
 export const MAX_WIDTH_CACHE = 4000;
 export const MAX_EMOJI_CACHE = 100;
 export const MAX_TEXT_NODE_POOL = 120;
-export const VIRTUAL_CHAT_MAX_HISTORY = 400;
+export const VIRTUAL_CHAT_MAX_HISTORY = 250;
+export const VIRTUAL_CHAT_TRIM_BATCH = 50;
+export const VIRTUAL_CHAT_PAUSED_MAX_HISTORY = 500;
 export const DEFAULT_ACCENT_SUPERCHAT = '#1e88e5';
 export const DEFAULT_ACCENT_MEMBERSHIP = '#0f9d58';
 
@@ -92,7 +94,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   duration: 6.0, // 3.0..12.0 seconds
   displayArea: 100, // 35..100 %
   // Lightweighting Optimizer Settings
-  optVirtualChat: true, // Replace Polymer /live_chat list with virtual-scroll DOM + direct Flow Chat bridge
+  optVirtualChat: true, // Replace Polymer /live_chat list with lightweight DOM list + direct Flow Chat bridge
   optCpuTamer: true, // Coalesce timers via requestAnimationFrame & throttle background tabs
   optResourceLocks: true, // Release Web Locks & auto-close idle IndexedDB handles in background tabs
   optRenderLite: true, // Disable Ambient Mode canvas, rolling counters, offscreen layout/paint & bg animations

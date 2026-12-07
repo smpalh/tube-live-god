@@ -527,8 +527,8 @@ export function createSettingsPanelController({
 
     const optVirtualChat = buildOptimizerSwitchRow(
       'optVirtualChat',
-      '軽量バーチャルチャット',
-      'Polymer チャット描画を停止し、バーチャルスクロール独自チャットに置換＋弾幕へ直接連携します（切替時にチャット欄のみ自動で切り替わります）。',
+      '軽量独自チャット',
+      'Polymer チャット描画を停止し、軽量な独自 DOM リストへ置換＋弾幕へ直接連携します（切替時にチャット欄のみ自動で切り替わります）。',
     );
     const optCpuTamer = buildOptimizerSwitchRow(
       'optCpuTamer',

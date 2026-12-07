@@ -1,9 +1,10 @@
 // ---------------------------------------------------------------------------
-// Virtual-Scroll Live Chat Engine (Zero-Leak Ring Buffer + Pooled DOM Rows)
+// Lightweight Live Chat Engine (Normal-Flow DOM + Hysteresis Batch Trimming)
 // ---------------------------------------------------------------------------
-// Renders at most ~20–35 visible DOM nodes regardless of chat velocity or history
-// length, eliminates Polymer per-message allocations, and forwards messages directly
-// to Flow Chat with zero DOM re-parsing.
+// Replaces YouTube's heavy Polymer item list with plain, containment-isolated DOM
+// rows (`contain: layout style`), trims history in infrequent batches so normal
+// frames do a single append-only pass with zero forced reflow, and forwards parsed
+// messages directly to Flow Chat with zero DOM re-parsing.
 
 import {
   nativeCancelRAF,
@@ -11,12 +12,15 @@ import {
   nativeRAF,
   nativeSetTimeout,
 } from '../optimizer/page-env.js';
-import { VIRTUAL_CHAT_MAX_HISTORY } from '../shared/constants.js';
+import {
+  VIRTUAL_CHAT_MAX_HISTORY,
+  VIRTUAL_CHAT_PAUSED_MAX_HISTORY,
+  VIRTUAL_CHAT_TRIM_BATCH,
+} from '../shared/constants.js';
 import { computeFontFamily } from '../shared/settings.js';
 import virtualChatCss from '../styles/virtual-chat.css?raw';
 
 const VIRTUAL_CHAT_STYLE_ID = 'ytvc-styles';
-const OVERSCAN_PX = 240;
 const BOTTOM_CLAMP_TOLERANCE_PX = 3;
 const REENGAGE_BOTTOM_THRESHOLD_PX = 10;
 const RESIZE_SCROLL_GRACE_MS = 300;
@@ -25,211 +29,140 @@ const FLOOD_BATCH_MS = 64;
 const MAX_REPLAY_QUEUE = 4000;
 
 // ---------------------------------------------------------------------------
-// Pure Virtual Scroll Geometry & Ring Buffer Model (100% unit-testable)
+// Pure Chat History Model (100% unit-testable, O(1) id lookup & batch trim)
 // ---------------------------------------------------------------------------
 
-export function createVirtualScrollModel({
+export function createChatHistoryModel({
   maxHistory = VIRTUAL_CHAT_MAX_HISTORY,
-  overscanPx = OVERSCAN_PX,
+  trimBatch = VIRTUAL_CHAT_TRIM_BATCH,
+  pausedMaxHistory = VIRTUAL_CHAT_PAUSED_MAX_HISTORY,
 } = {}) {
   let nextUid = 1;
   const items = [];
-  const idToUid = new Map();
-  let offsets = [0]; // length === items.length + 1
-  let dirtyOffsetFrom = 0;
+  const idToEntry = new Map();
+  const uidToEntry = new Map();
 
-  function ensureOffsets() {
-    if (dirtyOffsetFrom > items.length) return;
-    if (offsets.length !== items.length + 1) {
-      offsets.length = items.length + 1;
+  function evictCount(count) {
+    if (count <= 0 || items.length === 0) return [];
+    const actual = Math.min(count, items.length);
+    const evicted = items.splice(0, actual);
+    for (let i = 0; i < evicted.length; i++) {
+      const entry = evicted[i];
+      uidToEntry.delete(entry.uid);
+      if (entry.id && idToEntry.get(entry.id) === entry) {
+        idToEntry.delete(entry.id);
+      }
     }
-    if (dirtyOffsetFrom === 0) {
-      offsets[0] = 0;
-    }
-    for (let i = dirtyOffsetFrom; i < items.length; i++) {
-      offsets[i + 1] = offsets[i] + items[i].estHeight;
-    }
-    dirtyOffsetFrom = items.length + 1;
+    return evicted;
   }
 
   function appendItems(newItems) {
     if (!Array.isArray(newItems) || newItems.length === 0) {
-      return { added: [], evictedHeight: 0 };
+      return [];
     }
 
     const added = [];
-    const appendStartIdx = items.length;
-
     for (let i = 0; i < newItems.length; i++) {
       const raw = newItems[i];
       if (!raw) continue;
-      if (raw.id && idToUid.has(raw.id)) continue;
+      if (raw.id && idToEntry.has(raw.id)) continue;
 
       const uid = nextUid++;
       const entry = Object.assign({}, raw, {
         uid,
-        estHeight: Number.isFinite(raw.estHeight) && raw.estHeight > 12 ? raw.estHeight : 32,
-        measured: false,
         deleted: Boolean(raw.deleted),
       });
       items.push(entry);
+      uidToEntry.set(uid, entry);
       if (entry.id) {
-        idToUid.set(entry.id, uid);
+        idToEntry.set(entry.id, entry);
       }
       added.push(entry);
     }
 
-    if (added.length === 0) {
-      return { added, evictedHeight: 0 };
-    }
-
-    if (dirtyOffsetFrom > appendStartIdx) {
-      dirtyOffsetFrom = appendStartIdx;
-    }
-
-    let evictedHeight = 0;
-    if (items.length > maxHistory) {
-      const overflow = items.length - maxHistory;
-      for (let i = 0; i < overflow; i++) {
-        const evicted = items[i];
-        evictedHeight += evicted.estHeight;
-        if (evicted.id && idToUid.get(evicted.id) === evicted.uid) {
-          idToUid.delete(evicted.id);
-        }
-      }
-      items.splice(0, overflow);
-      dirtyOffsetFrom = 0;
-    }
-
-    ensureOffsets();
-    return { added, evictedHeight };
-  }
-
-  function setItemHeight(index, measuredHeight) {
-    if (index < 0 || index >= items.length) return false;
-    const h = Math.max(20, Math.round(measuredHeight));
-    const item = items[index];
-    item.measured = true;
-    if (item.estHeight === h) return false;
-    item.estHeight = h;
-    if (dirtyOffsetFrom > index) {
-      dirtyOffsetFrom = index;
-    }
-    return true;
-  }
-
-  function getTotalHeight() {
-    ensureOffsets();
-    return offsets[items.length] || 0;
-  }
-
-  function getItemOffset(index) {
-    ensureOffsets();
-    return offsets[index] || 0;
+    return added;
   }
 
   /**
-   * Binary searches cumulative offsets to find `[startIndex, endIndex]` (inclusive)
-   * covering `[scrollTop - overscanPx, scrollTop + viewportHeight + overscanPx]`.
+   * Trims oldest items in batches using hysteresis so most live frames stay
+   * append-only. While the user is scrolled up reading (`paused: true`), trimming
+   * is deferred up to `pausedMaxHistory` so scroll position never jumps.
    */
-  function getVisibleRange(scrollTop, viewportHeight) {
-    const count = items.length;
-    if (count === 0) return { start: 0, end: -1 };
-    ensureOffsets();
-
-    const minTop = Math.max(0, scrollTop - overscanPx);
-    const maxBottom = Math.max(0, scrollTop + Math.max(0, viewportHeight) + overscanPx);
-
-    // Lower bound: first index where offsets[i + 1] > minTop
-    let lo = 0;
-    let hi = count - 1;
-    let start = count - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >>> 1;
-      if (offsets[mid + 1] > minTop) {
-        start = mid;
-        hi = mid - 1;
-      } else {
-        lo = mid + 1;
-      }
+  function evictOverflow({ paused = false } = {}) {
+    if (paused) {
+      const hardCap = Math.max(maxHistory, pausedMaxHistory);
+      if (items.length <= hardCap) return [];
+      return evictCount(items.length - hardCap);
     }
+    const triggerAt = maxHistory + Math.max(0, trimBatch);
+    if (items.length < triggerAt) return [];
+    return evictCount(items.length - maxHistory);
+  }
 
-    // Upper bound: last index where offsets[i] < maxBottom
-    lo = start;
-    hi = count - 1;
-    let end = start;
-    while (lo <= hi) {
-      const mid = (lo + hi) >>> 1;
-      if (offsets[mid] < maxBottom) {
-        end = mid;
-        lo = mid + 1;
-      } else {
-        hi = mid - 1;
-      }
-    }
+  function trimToMax() {
+    if (items.length <= maxHistory) return [];
+    return evictCount(items.length - maxHistory);
+  }
 
-    return { start, end };
+  function getByUid(uid) {
+    return uidToEntry.get(uid) || null;
   }
 
   function markDeletedById(targetId) {
-    if (!targetId) return false;
-    let changed = false;
-    for (let i = items.length - 1; i >= 0; i--) {
-      if (items[i].id === targetId && !items[i].deleted) {
-        items[i].deleted = true;
-        items[i].measured = false;
-        changed = true;
-        break;
-      }
-    }
-    return changed;
+    if (!targetId) return null;
+    const entry = idToEntry.get(targetId);
+    if (!entry || entry.deleted) return null;
+    entry.deleted = true;
+    return entry;
   }
 
   function markDeletedByAuthor(channelId) {
-    if (!channelId) return false;
-    let changed = false;
+    if (!channelId) return [];
+    const changed = [];
     for (let i = 0; i < items.length; i++) {
-      if (items[i].authorExternalChannelId === channelId && !items[i].deleted) {
-        items[i].deleted = true;
-        items[i].measured = false;
-        changed = true;
+      const entry = items[i];
+      if (entry.authorExternalChannelId === channelId && !entry.deleted) {
+        entry.deleted = true;
+        changed.push(entry);
       }
     }
     return changed;
   }
 
   function replaceById(targetId, replacement) {
-    if (!targetId || !replacement) return false;
-    for (let i = items.length - 1; i >= 0; i--) {
-      if (items[i].id === targetId) {
-        const oldUid = items[i].uid;
-        items[i] = Object.assign({}, replacement, {
-          uid: oldUid,
-          estHeight: items[i].estHeight,
-          measured: false,
-          deleted: false,
-        });
-        return true;
-      }
+    if (!targetId || !replacement) return null;
+    const existing = idToEntry.get(targetId);
+    if (!existing) return null;
+    const idx = items.indexOf(existing);
+    if (idx === -1) return null;
+
+    const updated = Object.assign({}, replacement, {
+      uid: existing.uid,
+      deleted: false,
+    });
+    items[idx] = updated;
+    uidToEntry.set(updated.uid, updated);
+    if (existing.id && idToEntry.get(existing.id) === existing) {
+      idToEntry.delete(existing.id);
     }
-    return false;
+    if (updated.id) {
+      idToEntry.set(updated.id, updated);
+    }
+    return updated;
   }
 
   function clear() {
     items.length = 0;
-    idToUid.clear();
-    offsets = [0];
-    dirtyOffsetFrom = 0;
+    idToEntry.clear();
+    uidToEntry.clear();
   }
 
   return {
     items,
     appendItems,
-    setItemHeight,
-    ensureOffsets,
-    getTotalHeight,
-    getItemOffset,
-    getVisibleRange,
+    evictOverflow,
+    trimToMax,
+    getByUid,
     markDeletedById,
     markDeletedByAuthor,
     replaceById,
@@ -238,7 +171,7 @@ export function createVirtualScrollModel({
 }
 
 // ---------------------------------------------------------------------------
-// DOM Row Population (Trusted-Types Safe, Pooled Nodes)
+// DOM Row Population (Trusted-Types Safe)
 // ---------------------------------------------------------------------------
 
 function appendRunsToContainer(doc, container, runs) {
@@ -270,6 +203,7 @@ function appendBadgesToContainer(doc, container, badges) {
       img.alt = b.label || '';
       img.title = b.label || '';
       img.decoding = 'async';
+      img.loading = 'lazy';
       img.referrerPolicy = 'no-referrer';
       container.appendChild(img);
     } else if (b.type === 'icon' && b.iconType === 'MODERATOR') {
@@ -286,6 +220,7 @@ function populateRowElement(doc, rowEl, item) {
   rowEl.textContent = '';
 
   if (item.deleted) {
+    rowEl.className = 'ytvc-row';
     const wrap = doc.createElement('div');
     wrap.className = 'ytvc-normal ytvc-deleted';
     wrap.textContent = '[削除されたメッセージ]';
@@ -295,6 +230,7 @@ function populateRowElement(doc, rowEl, item) {
 
   // Highlight cards: Super Chat / Super Sticker / Membership
   if (item.kind === 'superchat' || item.kind === 'supersticker' || item.kind === 'membership') {
+    rowEl.className = 'ytvc-row';
     const card = doc.createElement('div');
     card.className = 'ytvc-card';
 
@@ -335,6 +271,7 @@ function populateRowElement(doc, rowEl, item) {
       sticker.src = item.stickerUrl;
       sticker.alt = item.amount || 'Super Sticker';
       sticker.decoding = 'async';
+      sticker.loading = 'lazy';
       sticker.referrerPolicy = 'no-referrer';
       header.appendChild(sticker);
     }
@@ -355,6 +292,7 @@ function populateRowElement(doc, rowEl, item) {
   }
 
   // Standard message row
+  rowEl.className = 'ytvc-row';
   const wrap = doc.createElement('div');
   wrap.className = 'ytvc-normal';
 
@@ -405,19 +343,22 @@ function populateRowElement(doc, rowEl, item) {
 }
 
 // ---------------------------------------------------------------------------
-// Virtual Chat Controller (Mount, Pooling, Batched rAF Render & Replay Clock)
+// Lightweight Chat Controller (Mount, Batched rAF Render & Replay Clock)
 // ---------------------------------------------------------------------------
 
 export function createVirtualChatController({
   doc = document,
   designSettings = null,
   onFlowMessages = null,
+  maxHistory = VIRTUAL_CHAT_MAX_HISTORY,
+  trimBatch = VIRTUAL_CHAT_TRIM_BATCH,
+  pausedMaxHistory = VIRTUAL_CHAT_PAUSED_MAX_HISTORY,
 } = {}) {
-  const model = createVirtualScrollModel();
+  const model = createChatHistoryModel({ maxHistory, trimBatch, pausedMaxHistory });
 
   let rootEl = null;
   let viewportEl = null;
-  let spacerEl = null;
+  let listEl = null;
   let scrollBtnEl = null;
   let resizeObserver = null;
   let mountObserver = null;
@@ -431,8 +372,10 @@ export function createVirtualChatController({
   let wasHiddenBySize = false;
   let autoScroll = true;
   let needsBottomSnap = true;
+  let needsTrimToMax = false;
   let lastScrollTop = 0;
   let isMounted = false;
+
   function normalizeDesign(raw) {
     return {
       fontFamily: computeFontFamily({
@@ -456,9 +399,9 @@ export function createVirtualChatController({
 
   let design = normalizeDesign(designSettings);
 
-  // Active DOM rows keyed by stable item.uid -> { el, version, y }
-  const activeRows = new Map();
-  const rowPool = [];
+  // Rendered DOM rows keyed by stable item.uid -> HTMLElement
+  const rowByUid = new Map();
+  const dirtyUids = new Set();
 
   // Incoming live message batch buffer (coalesced per frame / flood-throttled)
   let pendingAdds = [];
@@ -488,23 +431,6 @@ export function createVirtualChatController({
     (doc.head || doc.documentElement).appendChild(styleEl);
   }
 
-  function acquireRowEl() {
-    if (rowPool.length > 0) {
-      return rowPool.pop();
-    }
-    const row = doc.createElement('div');
-    row.className = 'ytvc-row';
-    return row;
-  }
-
-  function releaseRowEl(el) {
-    el.remove();
-    if (rowPool.length < 48) {
-      el.textContent = '';
-      rowPool.push(el);
-    }
-  }
-
   function getNowMs() {
     return typeof performance !== 'undefined' && typeof performance.now === 'function'
       ? performance.now()
@@ -522,19 +448,15 @@ export function createVirtualChatController({
     lastViewportResizeAt = 0;
   }
 
-  function getBottomScrollTop(totalHeight, vh) {
-    const contentH = Math.max(viewportEl?.scrollHeight || 0, totalHeight || 0);
-    return Math.max(0, contentH - Math.max(0, vh || 0));
+  function getBottomScrollTop() {
+    if (!viewportEl) return 0;
+    const vh = viewportEl.clientHeight || viewportHeight || 0;
+    return Math.max(0, (viewportEl.scrollHeight || 0) - vh);
   }
 
-  function setViewportScrollTop(nextTop) {
+  function snapToBottom() {
     if (!viewportEl) return;
-    const clamped = Math.max(0, nextTop);
-    if (Math.abs(viewportEl.scrollTop - clamped) < 0.5) {
-      lastScrollTop = viewportEl.scrollTop;
-      return;
-    }
-    viewportEl.scrollTop = clamped;
+    viewportEl.scrollTop = viewportEl.scrollHeight;
     lastScrollTop = viewportEl.scrollTop;
   }
 
@@ -565,9 +487,9 @@ export function createVirtualChatController({
     viewportEl = doc.createElement('div');
     viewportEl.className = 'ytvc-viewport';
 
-    spacerEl = doc.createElement('div');
-    spacerEl.className = 'ytvc-spacer';
-    viewportEl.appendChild(spacerEl);
+    listEl = doc.createElement('div');
+    listEl.className = 'ytvc-list';
+    viewportEl.appendChild(listEl);
 
     scrollBtnEl = doc.createElement('button');
     scrollBtnEl.type = 'button';
@@ -577,11 +499,11 @@ export function createVirtualChatController({
     scrollBtnEl.addEventListener('click', () => {
       autoScroll = true;
       needsBottomSnap = true;
-      scrollBtnEl.hidden = true;
-      if (viewportEl) {
-        const vh = viewportEl.clientHeight || viewportHeight;
-        setViewportScrollTop(getBottomScrollTop(model.getTotalHeight(), vh));
+      if (model.items.length > maxHistory) {
+        needsTrimToMax = true;
       }
+      scrollBtnEl.hidden = true;
+      snapToBottom();
       scheduleRender();
     });
 
@@ -598,7 +520,7 @@ export function createVirtualChatController({
         clearResizeGraceOnUserInput();
         if (!viewportEl || e.deltaY >= 0 || !autoScroll) return;
         const vh = viewportEl.clientHeight || viewportHeight;
-        const scrollable = Math.max(viewportEl.scrollHeight || 0, model.getTotalHeight()) > vh + 2;
+        const scrollable = (viewportEl.scrollHeight || 0) > vh + 2;
         if (!scrollable) return;
         autoScroll = false;
         needsBottomSnap = false;
@@ -623,10 +545,10 @@ export function createVirtualChatController({
         const heightChanged = curClientH !== prevClientH;
         if (heightChanged) {
           markViewportResized(curClientH);
+          viewportHeight = curClientH;
         }
 
-        const vh = curClientH || viewportHeight;
-        const maxScrollTop = getBottomScrollTop(model.getTotalHeight(), vh);
+        const maxScrollTop = getBottomScrollTop();
         const distFromBottom = maxScrollTop - curScrollTop;
 
         // Ignore scroll events triggered by viewport height changes (e.g. comment input
@@ -642,13 +564,11 @@ export function createVirtualChatController({
           return;
         }
 
-        // Also ignore browser downward scrollTop clamping when spacer shrinks while pinned to bottom.
         const scrolledUp =
           (curScrollTop < prevScrollTop - 1 && distFromBottom > BOTTOM_CLAMP_TOLERANCE_PX) ||
           (curScrollTop < prevScrollTop - 0.1 && distFromBottom > REENGAGE_BOTTOM_THRESHOLD_PX);
 
         if (scrolledUp) {
-          // User scrolled upward (wheel, trackpad, scrollbar thumb, touch, or keyboard): never snap back
           if (autoScroll) {
             autoScroll = false;
             needsBottomSnap = false;
@@ -660,16 +580,18 @@ export function createVirtualChatController({
           curScrollTop > prevScrollTop + 1 &&
           distFromBottom <= REENGAGE_BOTTOM_THRESHOLD_PX
         ) {
-          // User scrolled back down to the bottom: re-engage autoScroll
           if (!autoScroll) {
             autoScroll = true;
             if (scrollBtnEl) {
               scrollBtnEl.hidden = true;
             }
+            if (model.items.length > maxHistory) {
+              needsTrimToMax = true;
+              needsBottomSnap = true;
+              scheduleRender();
+            }
           }
         }
-
-        scheduleRender();
       },
       { passive: true },
     );
@@ -823,14 +745,8 @@ export function createVirtualChatController({
             if (scrollBtnEl) {
               scrollBtnEl.hidden = true;
             }
+            scheduleRender();
           }
-          // Width or visibility change may change wrapping heights; invalidate cached measurements cleanly
-          if (widthChanged || restoredFromHidden) {
-            for (let i = 0; i < model.items.length; i++) {
-              model.items[i].measured = false;
-            }
-          }
-          scheduleRender();
         }
       });
       resizeObserver.observe(viewportEl);
@@ -846,18 +762,13 @@ export function createVirtualChatController({
     }
   }
 
-  function flushPendingAdds() {
-    if (pendingAdds.length === 0) return;
-    const incoming = pendingAdds;
-    pendingAdds = [];
-
-    const { added, evictedHeight } = model.appendItems(incoming);
-    if (added.length > 0 && autoScroll) {
-      needsBottomSnap = true;
-    }
-    if (!autoScroll && evictedHeight > 0 && viewportEl) {
-      // Anchor user's scroll position when older history items evict from front
-      setViewportScrollTop(Math.max(0, viewportEl.scrollTop - evictedHeight));
+  function enqueuePendingAdds(items) {
+    if (!items || items.length === 0) return;
+    pendingAdds.push(...items);
+    // Keep background/hidden backlog bounded so resuming a tab stays instantaneous
+    const pendingCap = autoScroll ? maxHistory + Math.max(0, trimBatch) : pausedMaxHistory;
+    if (pendingAdds.length > pendingCap) {
+      pendingAdds = pendingAdds.slice(pendingAdds.length - maxHistory);
     }
   }
 
@@ -865,12 +776,11 @@ export function createVirtualChatController({
     renderRafId = 0;
     pendingRender = false;
 
-    flushPendingAdds();
     // Self-heal if Polymer cleared #item-list (e.g. Top Chat <-> Live Chat switch)
     if (rootEl && !rootEl.isConnected) {
       mountIntoHost();
     }
-    if (!isMounted || !viewportEl || !spacerEl || doc.hidden) return;
+    if (!isMounted || !viewportEl || !listEl || doc.hidden) return;
 
     const liveViewportH = viewportEl.clientHeight;
     if (liveViewportH <= 0) {
@@ -887,94 +797,64 @@ export function createVirtualChatController({
       lastScrollClientHeight = liveViewportH;
     }
 
-    const totalBefore = model.getTotalHeight();
-    spacerEl.style.height = `${totalBefore}px`;
-
-    if (autoScroll && needsBottomSnap) {
-      needsBottomSnap = false;
-      setViewportScrollTop(getBottomScrollTop(totalBefore, viewportHeight));
-    } else if (autoScroll) {
-      lastScrollTop = viewportEl.scrollTop;
-    }
-
-    const scrollTop = viewportEl.scrollTop;
-    const { start, end } = model.getVisibleRange(scrollTop, viewportHeight);
-
-    const neededUids = new Set();
-    const newlyMeasured = [];
-
-    // Phase 1: Mount new visible rows & position existing rows (write-only)
-    const frag = doc.createDocumentFragment();
-    for (let i = start; i <= end; i++) {
-      const item = model.items[i];
-      if (!item) continue;
-      neededUids.add(item.uid);
-
-      const y = model.getItemOffset(i);
-      let record = activeRows.get(item.uid);
-      if (!record) {
-        const el = acquireRowEl();
-        populateRowElement(doc, el, item);
-        el.style.transform = `translate3d(0, ${y}px, 0)`;
-        frag.appendChild(el);
-        record = { el, y, deleted: item.deleted };
-        activeRows.set(item.uid, record);
-        newlyMeasured.push({ index: i, el });
-      } else {
-        if (record.deleted !== item.deleted) {
-          populateRowElement(doc, record.el, item);
-          record.deleted = item.deleted;
-          newlyMeasured.push({ index: i, el: record.el });
-        } else if (!item.measured) {
-          newlyMeasured.push({ index: i, el: record.el });
+    // 1. Append newly arrived messages in a single DocumentFragment
+    if (pendingAdds.length > 0) {
+      const incoming = pendingAdds;
+      pendingAdds = [];
+      const added = model.appendItems(incoming);
+      if (added.length > 0) {
+        const frag = doc.createDocumentFragment();
+        for (let i = 0; i < added.length; i++) {
+          const item = added[i];
+          const rowEl = doc.createElement('div');
+          populateRowElement(doc, rowEl, item);
+          rowByUid.set(item.uid, rowEl);
+          frag.appendChild(rowEl);
         }
-        if (record.y !== y) {
-          record.el.style.transform = `translate3d(0, ${y}px, 0)`;
-          record.y = y;
+        listEl.appendChild(frag);
+        if (autoScroll) {
+          needsBottomSnap = true;
         }
       }
     }
 
-    if (frag.childNodes.length > 0) {
-      spacerEl.appendChild(frag);
-    }
-
-    // Recycle rows that scrolled out of range
-    for (const [uid, record] of activeRows.entries()) {
-      if (!neededUids.has(uid)) {
-        releaseRowEl(record.el);
-        activeRows.delete(uid);
+    // 2. Update only rows modified by moderation (deletions / replacements)
+    if (dirtyUids.size > 0) {
+      for (const uid of dirtyUids) {
+        const rowEl = rowByUid.get(uid);
+        const item = model.getByUid(uid);
+        if (rowEl && item) {
+          populateRowElement(doc, rowEl, item);
+        }
       }
+      dirtyUids.clear();
     }
 
-    // Phase 2: Single batched height read for newly mounted/changed rows (no interleaved writes!)
-    let heightsChanged = false;
-    for (let i = 0; i < newlyMeasured.length; i++) {
-      const { index, el } = newlyMeasured[i];
-      const h = el.offsetHeight;
-      if (h > 0 && model.setItemHeight(index, h)) {
-        heightsChanged = true;
-      }
-    }
-
-    // Phase 3: Re-sync transforms & spacer height once if any measured row differed from estimate
-    if (heightsChanged) {
-      const totalAfter = model.getTotalHeight();
-      spacerEl.style.height = `${totalAfter}px`;
-      for (let i = start; i <= end; i++) {
-        const item = model.items[i];
-        if (!item) continue;
-        const record = activeRows.get(item.uid);
-        if (!record) continue;
-        const nextY = model.getItemOffset(i);
-        if (record.y !== nextY) {
-          record.el.style.transform = `translate3d(0, ${nextY}px, 0)`;
-          record.y = nextY;
+    // 3. Batch-trim oldest rows with hysteresis (deferred while scrolled up reading)
+    const evicted = needsTrimToMax
+      ? model.trimToMax()
+      : model.evictOverflow({ paused: !autoScroll });
+    needsTrimToMax = false;
+    if (evicted.length > 0) {
+      for (let i = 0; i < evicted.length; i++) {
+        const uid = evicted[i].uid;
+        const rowEl = rowByUid.get(uid);
+        if (rowEl) {
+          rowEl.remove();
+          rowByUid.delete(uid);
         }
       }
       if (autoScroll) {
-        setViewportScrollTop(getBottomScrollTop(totalAfter, viewportHeight));
+        needsBottomSnap = true;
       }
+    }
+
+    // 4. Pin to bottom in one pass with zero forced offsetHeight measurement
+    if (autoScroll && needsBottomSnap) {
+      needsBottomSnap = false;
+      snapToBottom();
+    } else if (autoScroll) {
+      lastScrollTop = viewportEl.scrollTop;
     }
 
     if (scrollBtnEl) {
@@ -1138,7 +1018,7 @@ export function createVirtualChatController({
     }
 
     if (panelItems.length > 0) {
-      pendingAdds.push(...panelItems);
+      enqueuePendingAdds(panelItems);
       scheduleRender();
     }
 
@@ -1200,13 +1080,15 @@ export function createVirtualChatController({
     replaySeenIds.clear();
     flowSeenIds.clear();
     pendingAdds = [];
+    dirtyUids.clear();
     model.clear();
-    for (const record of activeRows.values()) {
-      releaseRowEl(record.el);
+    rowByUid.clear();
+    if (listEl) {
+      listEl.textContent = '';
     }
-    activeRows.clear();
     autoScroll = true;
     needsBottomSnap = true;
+    needsTrimToMax = false;
     scheduleRender();
   }
 
@@ -1216,7 +1098,7 @@ export function createVirtualChatController({
 
     // 1. Live additions
     if (payload.adds && payload.adds.length > 0) {
-      pendingAdds.push(...payload.adds);
+      enqueuePendingAdds(payload.adds);
       scheduleRender();
       // Suppress initial history dump on Flow Chat so opening a stream doesn't flood the video
       if (payload.isInitial) {
@@ -1248,7 +1130,7 @@ export function createVirtualChatController({
           }
         }
         if (pastItems.length > 0) {
-          pendingAdds.push(...pastItems);
+          enqueuePendingAdds(pastItems);
           scheduleRender();
         }
         if (futureEntries.length > 0) {
@@ -1281,14 +1163,18 @@ export function createVirtualChatController({
     let mutatedExisting = false;
     if (payload.deletesById) {
       for (let i = 0; i < payload.deletesById.length; i++) {
-        if (model.markDeletedById(payload.deletesById[i])) {
+        const updated = model.markDeletedById(payload.deletesById[i]);
+        if (updated) {
+          dirtyUids.add(updated.uid);
           mutatedExisting = true;
         }
       }
     }
     if (payload.deletesByAuthor) {
       for (let i = 0; i < payload.deletesByAuthor.length; i++) {
-        if (model.markDeletedByAuthor(payload.deletesByAuthor[i])) {
+        const updatedList = model.markDeletedByAuthor(payload.deletesByAuthor[i]);
+        for (let j = 0; j < updatedList.length; j++) {
+          dirtyUids.add(updatedList[j].uid);
           mutatedExisting = true;
         }
       }
@@ -1296,7 +1182,9 @@ export function createVirtualChatController({
     if (payload.replacements) {
       for (let i = 0; i < payload.replacements.length; i++) {
         const rep = payload.replacements[i];
-        if (model.replaceById(rep.targetItemId, rep.item)) {
+        const updated = model.replaceById(rep.targetItemId, rep.item);
+        if (updated) {
+          dirtyUids.add(updated.uid);
           mutatedExisting = true;
         }
       }
@@ -1308,6 +1196,9 @@ export function createVirtualChatController({
 
   const onVisibilityChange = () => {
     if (!doc.hidden) {
+      if (autoScroll) {
+        needsBottomSnap = true;
+      }
       scheduleRender();
     }
   };
@@ -1335,13 +1226,8 @@ export function createVirtualChatController({
     design = next;
     syncDesignToRoot();
 
-    if (changed) {
-      for (let i = 0; i < model.items.length; i++) {
-        model.items[i].measured = false;
-      }
-      if (autoScroll) {
-        needsBottomSnap = true;
-      }
+    if (changed && autoScroll) {
+      needsBottomSnap = true;
       scheduleRender();
     }
   }
@@ -1358,11 +1244,8 @@ export function createVirtualChatController({
     }
     if (autoScroll) {
       needsBottomSnap = true;
+      scheduleRender();
     }
-    for (let i = 0; i < model.items.length; i++) {
-      model.items[i].measured = false;
-    }
-    scheduleRender();
   }
 
   function start() {
@@ -1393,6 +1276,8 @@ export function createVirtualChatController({
     doc.removeEventListener('visibilitychange', onVisibilityChange);
     doc.documentElement?.classList.remove('ytvc-active');
     rootEl?.remove();
+    rowByUid.clear();
+    dirtyUids.clear();
     isMounted = false;
   }
 
@@ -1406,8 +1291,7 @@ export function createVirtualChatController({
     refreshViewport,
     getStats: () => ({
       historyCount: model.items.length,
-      renderedDomRows: activeRows.size,
-      pooledRows: rowPool.length,
+      renderedDomRows: rowByUid.size,
       lastFlowSentAt,
     }),
   };

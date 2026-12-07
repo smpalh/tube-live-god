@@ -10,11 +10,6 @@ import {
 import { DEFAULT_ACCENT_MEMBERSHIP, DEFAULT_ACCENT_SUPERCHAT } from '../shared/constants.js';
 import { hasVisibleRuns, normalizeHttpsUrl } from '../shared/utils.js';
 
-const DEFAULT_ROW_HEIGHT_NORMAL = 32;
-const DEFAULT_ROW_HEIGHT_SUPERCHAT = 74;
-const DEFAULT_ROW_HEIGHT_SUPERSTICKER = 82;
-const DEFAULT_ROW_HEIGHT_MEMBERSHIP = 62;
-
 /**
  * Downscales YouTube avatar URLs to 32px so Virtual Chat downloads minimal bytes.
  */
@@ -105,7 +100,6 @@ export function parseVirtualChatItem(item) {
       timestampText: formatTimestampText(r),
       timestampUsec: r.timestampUsec ? Number(r.timestampUsec) : 0,
       runs,
-      estHeight: DEFAULT_ROW_HEIGHT_NORMAL,
       flowMsg: { kind: 'normal', runs },
     };
   }
@@ -137,7 +131,6 @@ export function parseVirtualChatItem(item) {
       headerTextColor,
       bodyTextColor,
       runs,
-      estHeight: runs.length > 0 ? DEFAULT_ROW_HEIGHT_SUPERCHAT : 46,
       flowMsg: {
         kind: 'superchat',
         amount,
@@ -178,7 +171,6 @@ export function parseVirtualChatItem(item) {
       headerTextColor: bodyTextColor,
       bodyTextColor,
       runs: [],
-      estHeight: DEFAULT_ROW_HEIGHT_SUPERSTICKER,
       flowMsg: {
         kind: 'supersticker',
         amount,
@@ -215,7 +207,6 @@ export function parseVirtualChatItem(item) {
       headerTextColor: '#ffffff',
       bodyTextColor: '#ffffff',
       runs,
-      estHeight: DEFAULT_ROW_HEIGHT_MEMBERSHIP,
       flowMsg: {
         kind: 'membership',
         badgeText,
@@ -250,7 +241,6 @@ export function parseVirtualChatItem(item) {
       headerTextColor: '#ffffff',
       bodyTextColor: '#ffffff',
       runs,
-      estHeight: DEFAULT_ROW_HEIGHT_MEMBERSHIP,
       flowMsg: {
         kind: 'membership',
         badgeText: 'ギフト',
@@ -283,7 +273,6 @@ export function parseVirtualChatItem(item) {
       headerTextColor: '#ffffff',
       bodyTextColor: '#ffffff',
       runs,
-      estHeight: DEFAULT_ROW_HEIGHT_MEMBERSHIP,
       flowMsg: {
         kind: 'membership',
         badgeText: 'メンバー',

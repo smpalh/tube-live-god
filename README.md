@@ -1,14 +1,14 @@
 # YouTube Live God (Lightweight Engine + Flow Chat)
 
-YouTube Live の徹底的な軽量化（バーチャルスクロール独自チャット・rAF タイマー統合・リソースロック解除・描画/メモリ最適化）と、ニコニコ動画風のコメント流し（Flow Chat）を **1本の UserScript** に統合したプロジェクトです。Holodex 埋め込み（チャット非表示時含む）にも対応しています。
+YouTube Live の徹底的な軽量化（軽量独自チャット・rAF タイマー統合・リソースロック解除・描画/メモリ最適化）と、ニコニコ動画風のコメント流し（Flow Chat）を **1本の UserScript** に統合したプロジェクトです。Holodex 埋め込み（チャット非表示時含む）にも対応しています。
 
 ビルド・テスト・リント・フォーマットは **Vite+ (`vite-plus`)**（Vite / Rolldown / Vitest / Oxlint / Oxfmt）で一元管理しています。
 
 ## 統合された軽量化エンジン（プレイヤー歯車メニューから個別 ON/OFF 可能）
 
-- **軽量バーチャルチャット（`/live_chat`・`/live_chat_replay` 置換）**
-  - `ytInitialData` と InnerTube `fetch`（`get_live_chat` / `get_live_chat_replay` / `send_message`）を `document-start` で横取りし、Polymer 側への重いメッセージ DOM 生成を停止（入力欄・投票・ピン留め・ヘッダーは純正のまま維持）。
-  - 可変高さバーチャルスクロール＋DOM ノードプール＋リングバッファ（最大 400 件）により、コメントが殺到しても表示中の約 20〜35 ノードのみを描画。
+- **軽量独自チャット（`/live_chat`・`/live_chat_replay` 置換）**
+  - `ytInitialData` と InnerTube `fetch` / `XHR`（`get_live_chat` / `get_live_chat_replay` / `send_message`）を `document-start` で横取りし、Polymer 側への重いメッセージ DOM 生成を停止（入力欄・投票・ピン留め・ヘッダーは純正のまま維持）。
+  - 通常フローの軽量 DOM リスト（`contain: layout style`＋ヒステリシス一括間引き・最大 250 件）により、強制リフローや全行座標更新なしで高速に描画。
   - パース済みデータを弾幕プレイヤーへ直接転送するゼロコピー連携（DOM MutationObserver 不要）。
 - **CPU タイマー最適化（`cpu-tamer.js`）**
   - YouTube 全体の `setTimeout` / `setInterval` を `requestAnimationFrame` に統合し、アイドル時ループゼロの最短デッドライン起床で CPU 負荷を削減。バックグラウンドタブ時はさらに省電力スロットリング。
@@ -36,7 +36,7 @@ YouTube Live の徹底的な軽量化（バーチャルスクロール独自チ�
 │   ├── chat/
 │   │   ├── chat-data-parser.js   # InnerTube アクション解析・Polymer 向けストリップ
 │   │   ├── chat-interceptor.js   # ytInitialData / fetch インターセプター
-│   │   ├── virtual-chat.js       # 可変高さバーチャルスクロール独自チャット・リプレイ時計
+│   │   ├── virtual-chat.js       # 軽量独自チャット（通常フロー DOM・一括間引き・リプレイ時計）
 │   │   ├── dom-parser.js         # フォールバック用 DOM パーサー
 │   │   └── chat-frame.js         # 独自チャット＆弾幕直接連携（OFF 時は標準監視）
 │   ├── embed/
@@ -56,7 +56,7 @@ YouTube Live の徹底的な軽量化（バーチャルスクロール独自チ�
 │   │   └── utils.js              # 汎用ユーティリティ（URL/JSON/Runs/Holodex 判定）
 │   └── styles/
 │       ├── render-lite.css       # 軽量化スタイル（アンビエント無効・content-visibility）
-│       ├── virtual-chat.css      # バーチャルスクロール独自チャット UI CSS
+│       ├── virtual-chat.css      # 軽量独自チャット UI CSS
 │       ├── overlay.css           # 弾幕オーバーレイ・コメント・スパチャ/メンシ CSS
 │       ├── controls.css          # コントロールバー・歯車メニュー・設定パネル CSS
 │       └── inject.js             # スタイル注入ヘルパー（?raw インポート）
