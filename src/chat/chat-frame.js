@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { BATCH_FLUSH_INTERVAL_MS, MSG_FLAG, STORAGE_KEY } from '../shared/constants.js';
-import { loadSettings, sanitizeSettings } from '../shared/settings.js';
+import { loadSettings, sanitizeSettings, writeVirtualChatModeHint } from '../shared/settings.js';
 import { clamp } from '../shared/utils.js';
 import { parseBoostEntry, parseStandardEntry } from './dom-parser.js';
 import { createVirtualChatController } from './virtual-chat.js';
@@ -37,15 +37,27 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
   const bootedWithVirtualChat = Boolean(chatInterceptor && chatInterceptor.isActive());
 
   let reloadingForMode = false;
+  let activeVirtualChat = null;
   function reloadIfVirtualModeChanged(nextOptVirtualChat) {
+    const nextBool = Boolean(nextOptVirtualChat);
     if (reloadingForMode) return;
-    if (Boolean(nextOptVirtualChat) === bootedWithVirtualChat) return;
+    if (nextBool === bootedWithVirtualChat) return;
     reloadingForMode = true;
-    try {
-      window.location.reload();
-    } catch {
-      reloadingForMode = false;
+    writeVirtualChatModeHint(nextBool);
+    if (!nextBool) {
+      // Immediately disable interceptor and unmount custom DOM so native chat is visible
+      // even before or if reload is delayed.
+      chatInterceptor?.setEnabled(false);
+      activeVirtualChat?.destroy();
+      activeVirtualChat = null;
     }
+    setTimeout(() => {
+      try {
+        window.location.reload();
+      } catch {
+        reloadingForMode = false;
+      }
+    }, 60);
   }
 
   // ---- FAST PATH: Virtual-Scroll Lightweight Chat + Zero-Copy Flow Bridge ----
@@ -78,6 +90,7 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
       designSettings: startSettings,
       onFlowMessages: sendVirtualBatchToParent,
     });
+    activeVirtualChat = virtualChat;
 
     chatInterceptor.setConsumer((payload) => {
       virtualChat.handleInterceptedPayload(payload);
@@ -115,6 +128,10 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
           }
           if (data.type === 'CHAT_DESIGN_SYNC' && data.settings) {
             virtualChat.applyDesignSettings(sanitizeSettings(data.settings));
+            return;
+          }
+          if (data.type === 'CHAT_DESIGN_SYNC' && data.settings) {
+            syncChatScrollbarClass(sanitizeSettings(data.settings).hideScrollbar);
             return;
           }
           if (data.type === 'CHAT_RELOAD_FOR_MODE') {

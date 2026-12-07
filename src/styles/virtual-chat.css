@@ -14,11 +14,18 @@ html.ytvc-active yt-live-chat-item-list-renderer {
 
 html.ytvc-active #item-list {
   position: relative !important;
+  z-index: 0 !important;
   display: flex !important;
   flex-direction: column !important;
   flex: 1 1 auto !important;
   min-height: 0 !important;
   overflow: hidden !important;
+}
+
+/* Keep YouTube's Top Chat / Live Chat header dropdown and overflow menu above #ytvc-root */
+html.ytvc-active yt-live-chat-header-renderer {
+  position: relative !important;
+  z-index: 10 !important;
 }
 
 /* Virtual Chat Root & Scroll Viewport */
@@ -34,7 +41,8 @@ html.ytvc-active #item-list {
   --ytvc-deleted-fg: rgba(96, 96, 96, 0.7);
   --ytvc-btn-bg: rgba(15, 15, 15, 0.88);
   --ytvc-btn-fg: #ffffff;
-  --ytvc-scrollbar-thumb: rgba(120, 120, 120, 0.55);
+  --ytvc-scrollbar-thumb: rgba(96, 96, 96, 0.48);
+  --ytvc-scrollbar-thumb-hover: rgba(96, 96, 96, 0.78);
   --ytvc-scrollbar-track: transparent;
   --ytvc-font-family: 'Roboto', 'YouTube Noto', Arial, 'Yu Gothic UI', sans-serif;
   --ytvc-avatar-size: 24px;
@@ -47,7 +55,7 @@ html.ytvc-active #item-list {
   --ytvc-line-height: 1.25;
 
   position: relative;
-  z-index: 2;
+  z-index: 0;
   flex: 1 1 auto;
   width: 100%;
   height: 100%;
@@ -72,7 +80,8 @@ html[dark] #ytvc-root {
   --ytvc-deleted-fg: rgba(255, 255, 255, 0.45);
   --ytvc-btn-bg: rgba(62, 166, 255, 0.92);
   --ytvc-btn-fg: #0f0f0f;
-  --ytvc-scrollbar-thumb: rgba(168, 168, 168, 0.55);
+  --ytvc-scrollbar-thumb: rgba(180, 180, 180, 0.46);
+  --ytvc-scrollbar-thumb-hover: rgba(210, 210, 210, 0.78);
   --ytvc-scrollbar-track: transparent;
 }
 
@@ -83,22 +92,58 @@ html[dark] #ytvc-root {
   overflow-x: hidden;
   overscroll-behavior: contain;
   overflow-anchor: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--ytvc-scrollbar-thumb) var(--ytvc-scrollbar-track);
+  /* Hide classic layout-consuming scrollbar; rendered as zero-width overlay instead */
+  scrollbar-width: none;
 }
-@supports not (scrollbar-color: auto) {
-  .ytvc-viewport {
-    scrollbar-width: auto;
-  }
-  .ytvc-viewport::-webkit-scrollbar {
-    width: 8px;
-  }
-  .ytvc-viewport::-webkit-scrollbar-thumb {
-    background: var(--ytvc-scrollbar-thumb);
-    border-radius: 4px;
-  }
-  .ytvc-viewport::-webkit-scrollbar-track {
-    background: var(--ytvc-scrollbar-track);
+.ytvc-viewport::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Zero-width overlay scrollbar painted on top of the right edge without shrinking chat text */
+.ytvc-scrollbar {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 10px;
+  padding: 2px 2px 2px 3px;
+  box-sizing: border-box;
+  z-index: 4;
+  opacity: 0.45;
+  transition: opacity 0.16s ease;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ytvc-scrollbar[hidden] {
+  display: none !important;
+}
+#ytvc-root:hover .ytvc-scrollbar,
+.ytvc-scrollbar:hover,
+.ytvc-scrollbar.ytvc-dragging {
+  opacity: 1;
+}
+.ytvc-scrollbar-thumb {
+  width: 5px;
+  min-height: 24px;
+  margin-inline-start: auto;
+  border-radius: 999px;
+  background: var(--ytvc-scrollbar-thumb);
+  transform: translateY(0);
+  transition:
+    width 0.12s ease,
+    background-color 0.12s ease;
+}
+.ytvc-scrollbar:hover .ytvc-scrollbar-thumb,
+.ytvc-scrollbar.ytvc-dragging .ytvc-scrollbar-thumb {
+  width: 7px;
+  background: var(--ytvc-scrollbar-thumb-hover);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ytvc-scrollbar,
+  .ytvc-scrollbar-thumb {
+    transition: none;
   }
 }
 

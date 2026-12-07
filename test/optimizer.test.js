@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import {
@@ -11,7 +14,11 @@ import { installCpuTamer } from '../src/optimizer/cpu-tamer.js';
 import { installRenderLiteOptimizer } from '../src/optimizer/engine-tamer.js';
 import { installResourceLocksUnholder } from '../src/optimizer/resource-locks.js';
 import { createMetricsCache } from '../src/player/metrics-cache.js';
-import { sanitizeSettings } from '../src/shared/settings.js';
+import {
+  loadSettings,
+  sanitizeSettings,
+  writeVirtualChatModeHint,
+} from '../src/shared/settings.js';
 import { createGenerationalMap, createGenerationalSet } from '../src/shared/utils.js';
 
 describe('optimizer settings', () => {
@@ -23,6 +30,9 @@ describe('optimizer settings', () => {
     expect(s.optRenderLite).toBe(true);
     expect(s.optDisableTicker).toBe(true);
     expect(s.optHideChatAvatars).toBe(false);
+    expect(s.theaterHideHeader).toBe(true);
+    expect(s.hideScrollbar).toBe(true);
+    expect(s.chatPanelWidth).toBe(402);
     expect(s.chatFontPreset).toBe('gothic');
     expect(s.chatCustomFont).toBe('');
     expect(s.chatAvatarSize).toBe(24);
@@ -45,6 +55,9 @@ describe('optimizer settings', () => {
       optResourceLocks: false,
       optRenderLite: false,
       optHideChatAvatars: true,
+      theaterHideHeader: false,
+      hideScrollbar: false,
+      chatPanelWidth: 120,
       chatAvatarSize: 100,
       chatTwoLine: true,
       chatShowTime: true,
@@ -62,6 +75,9 @@ describe('optimizer settings', () => {
     expect(s.optResourceLocks).toBe(false);
     expect(s.optRenderLite).toBe(false);
     expect(s.optHideChatAvatars).toBe(true);
+    expect(s.theaterHideHeader).toBe(false);
+    expect(s.hideScrollbar).toBe(false);
+    expect(s.chatPanelWidth).toBe(240);
     expect(s.chatAvatarSize).toBe(40);
     expect(s.chatTwoLine).toBe(true);
     expect(s.chatShowTime).toBe(true);
@@ -73,6 +89,41 @@ describe('optimizer settings', () => {
     expect(s.chatRowPaddingX).toBe(4);
     expect(s.chatAvatarGap).toBe(14);
     expect(s.chatLineHeight).toBe(1.05);
+  });
+
+  it('prefers fresh same-origin virtual chat mode hint over stale GM_getValue during iframe reload', () => {
+    const store = new Map();
+    const prevSession = globalThis.sessionStorage;
+    const prevGmGet = globalThis.GM_getValue;
+    try {
+      globalThis.sessionStorage = {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => store.set(k, String(v)),
+        removeItem: (k) => store.delete(k),
+      };
+      // Simulate GM_getValue still returning stale optVirtualChat: true right after toggle
+      globalThis.GM_getValue = () => ({ optVirtualChat: true });
+
+      writeVirtualChatModeHint(false);
+      expect(loadSettings().optVirtualChat).toBe(false);
+
+      writeVirtualChatModeHint(true);
+      expect(loadSettings().optVirtualChat).toBe(true);
+    } finally {
+      globalThis.sessionStorage = prevSession;
+      globalThis.GM_getValue = prevGmGet;
+    }
+  });
+
+  it('keeps live chat header dropdown above custom virtual chat panel in CSS', () => {
+    const dir = dirname(fileURLToPath(import.meta.url));
+    const renderLiteCss = readFileSync(resolve(dir, '../src/styles/render-lite.css'), 'utf8');
+    const virtualChatCss = readFileSync(resolve(dir, '../src/styles/virtual-chat.css'), 'utf8');
+
+    expect(renderLiteCss).not.toContain('yt-live-chat-header-renderer');
+    expect(virtualChatCss).toContain('html.ytvc-active yt-live-chat-header-renderer');
+    expect(virtualChatCss).toContain('z-index: 10 !important;');
+    expect(virtualChatCss).toContain('z-index: 0;');
   });
 });
 
@@ -611,6 +662,8 @@ describe('virtual chat auto-scroll stability', () => {
 
     let viewportEl = null;
     let listEl = null;
+    let scrollbarEl = null;
+    let scrollbarThumbEl = null;
     let scrollBtnEl = null;
 
     function createNode(tagName) {
@@ -687,6 +740,8 @@ describe('virtual chat auto-scroll stability', () => {
           }
           if (child.className === 'ytvc-viewport') viewportEl = child;
           if (child.className === 'ytvc-list') listEl = child;
+          if (child.className === 'ytvc-scrollbar') scrollbarEl = child;
+          if (child.className === 'ytvc-scrollbar-thumb') scrollbarThumbEl = child;
           if (child.className === 'ytvc-scroll-btn') scrollBtnEl = child;
           return child;
         },
@@ -770,6 +825,8 @@ describe('virtual chat auto-scroll stability', () => {
       waitFrame,
       getViewport: () => viewportEl,
       getList: () => listEl,
+      getScrollbar: () => scrollbarEl,
+      getScrollbarThumb: () => scrollbarThumbEl,
       getScrollBtn: () => scrollBtnEl,
     };
   }
@@ -941,6 +998,58 @@ describe('virtual chat auto-scroll stability', () => {
     // User scrolls back down to bottom -> re-engages auto-scroll and hides button
     viewport.scrollTop = 812; // 41 * 32 - 500
     viewport.dispatchEvent('scroll');
+    expect(scrollBtn.hidden).toBe(true);
+
+    vc.destroy();
+  });
+
+  it('renders an overlay scrollbar that syncs thumb geometry and supports pointer dragging', async () => {
+    const env = createMockVirtualChatDom({ initialViewportHeight: 500 });
+    const vc = createVirtualChatController({ doc: env.doc });
+    vc.start();
+    await env.waitFrame();
+
+    const viewport = env.getViewport();
+    const scrollbar = env.getScrollbar();
+    const thumb = env.getScrollbarThumb();
+    const scrollBtn = env.getScrollBtn();
+
+    expect(scrollbar).toBeTruthy();
+    expect(thumb).toBeTruthy();
+    // Hidden while content fits inside viewport
+    expect(scrollbar.hidden).toBe(true);
+
+    // Overflow content (40 * 32 = 1280px > 500px) reveals overlay scrollbar at bottom
+    vc.handleInterceptedPayload({
+      source: 'initial',
+      isInitial: true,
+      adds: Array.from({ length: 40 }, (_, i) => ({
+        id: `ov-${i}`,
+        kind: 'normal',
+        authorName: 'User',
+        runs: [{ t: 'text', v: `msg ${i}` }],
+        estHeight: 32,
+      })),
+      replayAdds: [],
+    });
+    await env.waitFrame();
+
+    expect(scrollbar.hidden).toBe(false);
+    expect(thumb.style.height).toMatch(/^\d+px$/);
+    expect(thumb.style.transform).toMatch(/^translateY\(\d+px\)$/);
+
+    // Drag thumb upward -> scrolls viewport up and pauses auto-scroll
+    thumb.dispatchEvent('pointerdown', { button: 0, pointerId: 1, clientY: 300 });
+    expect(scrollbar.classList.contains('ytvc-dragging')).toBe(true);
+    thumb.dispatchEvent('pointermove', { pointerId: 1, clientY: 180 });
+    expect(viewport.scrollTop).toBeLessThan(780);
+    expect(scrollBtn.hidden).toBe(false);
+
+    // Drag thumb back to bottom -> re-engages auto-scroll and clears dragging state
+    thumb.dispatchEvent('pointermove', { pointerId: 1, clientY: 420 });
+    thumb.dispatchEvent('pointerup', { pointerId: 1 });
+    expect(scrollbar.classList.contains('ytvc-dragging')).toBe(false);
+    expect(viewport.scrollTop).toBe(780);
     expect(scrollBtn.hidden).toBe(true);
 
     vc.destroy();

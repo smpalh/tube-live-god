@@ -20,6 +20,14 @@ export const VIRTUAL_CHAT_TRIM_BATCH = 150;
 export const VIRTUAL_CHAT_PAUSED_MAX_HISTORY = 500;
 export const DEFAULT_ACCENT_SUPERCHAT = '#1e88e5';
 export const DEFAULT_ACCENT_MEMBERSHIP = '#0f9d58';
+export const DEFAULT_CHAT_PANEL_WIDTH = 402;
+export const MIN_CHAT_PANEL_WIDTH = 240;
+export const MAX_CHAT_PANEL_WIDTH = 600;
+export const CHAT_WIDTH_PRESETS = [
+  { label: '細め (300px)', value: 300 },
+  { label: '標準 (402px)', value: DEFAULT_CHAT_PANEL_WIDTH },
+  { label: '広め (480px)', value: 480 },
+];
 
 export const FONT_PRESETS = [
   {
@@ -104,6 +112,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   optRenderLite: true, // Disable Ambient Mode canvas, rolling counters, offscreen layout/paint & bg animations
   optDisableTicker: true, // Strip & hide heavy Polymer Super Chat ticker (eliminates continuous repaint CPU spikes)
   optHideChatAvatars: false, // Optionally hide author avatars in virtual chat for extra lightweighting
+  theaterHideHeader: true, // Auto-hide YouTube masthead in theater mode & reveal on top-edge hover
+  hideScrollbar: true, // Hide scrollbars on watch pages & live chat so full width is usable
+  chatPanelWidth: DEFAULT_CHAT_PANEL_WIDTH, // 240..600 px (402 = YouTube default width)
   // Virtual Chat Appearance Settings
   chatFontPreset: 'gothic', // Reuses FONT_PRESETS ids
   chatCustomFont: '', // Optional arbitrary font name for chat panel

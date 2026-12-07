@@ -11,6 +11,7 @@ import {
   loadSettings,
   sanitizeSettings,
   saveSettings,
+  writeVirtualChatModeHint,
 } from '../shared/settings.js';
 import { createGenerationalSet, extractVideoIdFromUrl } from '../shared/utils.js';
 import { injectStyles } from '../styles/inject.js';
@@ -18,6 +19,7 @@ import { createDanmakuEngine } from './danmaku-engine.js';
 import { createMetricsCache } from './metrics-cache.js';
 import { createPlayerUIController } from './player-ui.js';
 import { createSettingsPanelController } from './settings-panel.js';
+import { createTheaterHeaderController } from './theater-header.js';
 import { createWatchChatMonitor, isLiveChatIframeActive } from './watch-chat-state.js';
 
 export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = null } = {}) {
@@ -198,18 +200,24 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
 
   function reloadChatFrameForMode(nextOptVirtualChat) {
     if (isEmbed) return;
-    // Prefer postMessage so chat-frame deduplicates reloads; fall back to direct iframe reload
+    // Synchronously mirror mode into same-origin sessionStorage so /live_chat sees the new
+    // mode immediately at document-start even before async GM_setValue propagates across frames.
+    writeVirtualChatModeHint(nextOptVirtualChat);
+    // Prefer postMessage so chat-frame tears down cleanly & deduplicates reloads;
+    // fall back to direct iframe reload if chat-frame window is not yet linked.
     if (postToChatFrame({ type: 'CHAT_RELOAD_FOR_MODE', optVirtualChat: nextOptVirtualChat })) {
       return;
     }
-    try {
-      const iframe = document.querySelector('iframe#chatframe');
-      if (iframe?.contentWindow) {
-        iframe.contentWindow.location.reload();
+    setTimeout(() => {
+      try {
+        const iframe = document.querySelector('iframe#chatframe');
+        if (iframe?.contentWindow) {
+          iframe.contentWindow.location.reload();
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
-    }
+    }, 60);
   }
 
   function updateSettings(patch, options = {}) {
@@ -236,6 +244,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       postToChatFrame({ type: 'CHAT_DESIGN_SYNC', settings });
     }
     applyOverlayStyles();
+    theaterHeader?.sync();
     playerUI.updateControlIndicators();
     if (!settings.enabled) {
       danmaku.clearAllComments();
@@ -290,6 +299,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
   }
 
   let watchChatMonitor = null;
+  let theaterHeader = null;
 
   const directChatClient = createEmbedChatClient({
     isEmbed,
@@ -315,6 +325,12 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       onFallbackChange: () => {
         syncChatFrameState(true);
       },
+    });
+    theaterHeader = createTheaterHeaderController({
+      isWatchPage: isWatchLikePage,
+      isEnabled: () => settings.theaterHideHeader,
+      isHideScrollbarEnabled: () => settings.hideScrollbar,
+      getChatPanelWidth: () => settings.chatPanelWidth,
     });
   }
 
@@ -599,6 +615,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     if (watchChatMonitor) {
       watchChatMonitor.stop();
     }
+    theaterHeader?.sync();
     directChatClient.destroy();
     if (resizeObserver) {
       resizeObserver.disconnect();
@@ -640,6 +657,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     if (!player) return false;
 
     injectStyles();
+    theaterHeader?.sync();
 
     if (playerEl !== player) {
       if (resizeObserver) {
@@ -818,6 +836,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
         settings = incoming;
       }
       applyOverlayStyles();
+      theaterHeader?.sync();
       playerUI.updateControlIndicators();
       if (!settings.enabled) {
         danmaku.clearAllComments();
@@ -837,6 +856,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
   if (!isEmbed) {
     window.addEventListener('yt-navigate-start', () => {
       watchChatMonitor?.resetForNavigation();
+      theaterHeader?.sync();
       directChatClient.sync();
     });
   }
@@ -849,6 +869,8 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     lastSentChatActive = null;
     danmaku.suppressFor(800);
     if (isWatchLikePage()) {
+      injectStyles();
+      theaterHeader?.sync();
       watchChatMonitor?.resetForNavigation();
       directChatClient.handleVideoChange();
       startPlayerBootstrap();
@@ -905,6 +927,8 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
 
   // Activate only on watch/live pages (0 observers on Home / Search / Shorts / Feeds)
   if (isWatchLikePage()) {
+    injectStyles();
+    theaterHeader?.sync();
     startPlayerBootstrap();
   }
 }

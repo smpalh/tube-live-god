@@ -4,9 +4,13 @@
 
 import {
   AREA_PRESETS,
+  CHAT_WIDTH_PRESETS,
   COLOR_PRESETS,
+  DEFAULT_CHAT_PANEL_WIDTH,
   DEFAULT_SETTINGS,
   FONT_PRESETS,
+  MAX_CHAT_PANEL_WIDTH,
+  MIN_CHAT_PANEL_WIDTH,
 } from '../shared/constants.js';
 import { createFlowIconSvg, el } from '../shared/dom.js';
 
@@ -101,6 +105,29 @@ export function createSettingsPanelController({
       String(settings.optDisableTicker),
     );
     panelRefs.optDisableTickerVal.textContent = settings.optDisableTicker ? 'ON' : 'OFF';
+
+    panelRefs.theaterHideHeaderSwitch.setAttribute(
+      'aria-checked',
+      String(settings.theaterHideHeader),
+    );
+    panelRefs.theaterHideHeaderVal.textContent = settings.theaterHideHeader ? 'ON' : 'OFF';
+
+    panelRefs.hideScrollbarSwitch.setAttribute('aria-checked', String(settings.hideScrollbar));
+    panelRefs.hideScrollbarVal.textContent = settings.hideScrollbar ? 'ON' : 'OFF';
+
+    if (document.activeElement !== panelRefs.chatPanelWidthInput) {
+      panelRefs.chatPanelWidthInput.value = String(settings.chatPanelWidth);
+    }
+    panelRefs.chatPanelWidthVal.textContent =
+      settings.chatPanelWidth === DEFAULT_CHAT_PANEL_WIDTH
+        ? `${settings.chatPanelWidth}px（標準）`
+        : `${settings.chatPanelWidth}px`;
+    for (const btn of panelRefs.chatWidthPresetBtns) {
+      btn.setAttribute(
+        'aria-pressed',
+        String(Number(btn.dataset.width) === settings.chatPanelWidth),
+      );
+    }
 
     // Chat Design Tab
     panelRefs.chatFontSelect.value = settings.chatFontPreset;
@@ -550,6 +577,116 @@ export function createSettingsPanelController({
       'スパチャティッカー停止',
       'チャット上部に固定されるスパチャ・メンシの進行バー再描画ループを停止し、スパチャ発生時の CPU 上昇を抑えます（本文はチャット欄へ表示）。',
     );
+    const theaterHideHeader = buildOptimizerSwitchRow(
+      'theaterHideHeader',
+      'シアター時ヘッダー自動非表示',
+      'シアターモード時に上部ヘッダーを非表示にしてプレイヤーとチャットの表示領域を広げます。画面上端へマウスを合わせるとヘッダーを表示します。',
+    );
+    const hideScrollbar = buildOptimizerSwitchRow(
+      'hideScrollbar',
+      'スクロールバーを非表示',
+      '視聴ページ右端のスクロールバーを非表示にして画面の削れを防ぎます（ホイールやキーボードで通常どおりスクロールできます）。',
+    );
+
+    // ---- Display / Layout Tab ----
+    const chatPanelWidthVal = el('span', { className: 'ytfc-val' });
+    const chatWidthPresetBtns = CHAT_WIDTH_PRESETS.map((preset) => {
+      const btn = el('button', {
+        type: 'button',
+        className: 'ytfc-seg-btn',
+        textContent: preset.label,
+        onClick: (e) => {
+          e.stopPropagation();
+          updateSettings({ chatPanelWidth: preset.value }, { refreshPanel: true });
+          chatPanelWidthInput.value = String(preset.value);
+        },
+      });
+      btn.dataset.width = String(preset.value);
+      return btn;
+    });
+    function commitChatPanelWidthInput() {
+      const raw = chatPanelWidthInput.value.trim();
+      if (!raw) {
+        chatPanelWidthInput.value = String(getSettings().chatPanelWidth);
+        return;
+      }
+      const parsed = Number(raw);
+      if (!Number.isFinite(parsed)) {
+        chatPanelWidthInput.value = String(getSettings().chatPanelWidth);
+        return;
+      }
+      updateSettings({ chatPanelWidth: parsed }, { refreshPanel: true });
+      chatPanelWidthInput.value = String(getSettings().chatPanelWidth);
+    }
+    const chatPanelWidthInput = el('input', {
+      type: 'number',
+      inputmode: 'numeric',
+      className: 'ytfc-text-input ytfc-number-input',
+      min: String(MIN_CHAT_PANEL_WIDTH),
+      max: String(MAX_CHAT_PANEL_WIDTH),
+      step: '1',
+      placeholder: String(DEFAULT_CHAT_PANEL_WIDTH),
+      'aria-label': 'チャット欄の横幅（px）',
+      onKeydown: (e) => {
+        stopHotkeyPropagation(e);
+        if (e.key === 'Enter') {
+          commitChatPanelWidthInput();
+        }
+      },
+      onKeyup: stopHotkeyPropagation,
+      onKeypress: stopHotkeyPropagation,
+      onInput: (e) => {
+        const raw = e.target.value.trim();
+        if (!raw) return;
+        const parsed = Number(raw);
+        if (
+          Number.isFinite(parsed) &&
+          parsed >= MIN_CHAT_PANEL_WIDTH &&
+          parsed <= MAX_CHAT_PANEL_WIDTH
+        ) {
+          updateSettings({ chatPanelWidth: Math.round(parsed) }, { refreshPanel: true });
+        }
+      },
+      onChange: commitChatPanelWidthInput,
+      onBlur: commitChatPanelWidthInput,
+    });
+    const chatPanelWidthField = el('div', { className: 'ytfc-number-field' }, [
+      chatPanelWidthInput,
+      el('span', { className: 'ytfc-number-unit', textContent: 'px' }),
+      el('span', {
+        className: 'ytfc-number-hint',
+        textContent: `${MIN_CHAT_PANEL_WIDTH}〜${MAX_CHAT_PANEL_WIDTH}`,
+      }),
+    ]);
+    const chatPanelWidthRow = el('div', { className: 'ytfc-opt-item' }, [
+      el('div', { className: 'ytfc-row' }, [
+        el('div', { className: 'ytfc-label' }, ['チャット欄の横幅', chatPanelWidthVal]),
+        chatPanelWidthField,
+        el('div', { className: 'ytfc-segmented ytfc-segmented-3' }, chatWidthPresetBtns),
+      ]),
+      el('div', {
+        className: 'ytfc-opt-desc',
+        textContent:
+          'チャット表示中の横幅を数値（px）で指定します。細くするとシアター時のプレイヤーがさらに大きく表示されます。',
+      }),
+    ]);
+    const displayResetBtn = el('button', {
+      type: 'button',
+      className: 'ytfc-btn',
+      textContent: '表示設定を初期化',
+      onClick: (e) => {
+        e.stopPropagation();
+        updateSettings(
+          {
+            theaterHideHeader: DEFAULT_SETTINGS.theaterHideHeader,
+            hideScrollbar: DEFAULT_SETTINGS.hideScrollbar,
+            chatPanelWidth: DEFAULT_SETTINGS.chatPanelWidth,
+          },
+          { refreshPanel: true },
+        );
+        chatPanelWidthInput.value = String(DEFAULT_SETTINGS.chatPanelWidth);
+      },
+    });
 
     // ---- Chat Design Tab ----
     const chatFontSelect = el(
@@ -913,6 +1050,13 @@ export function createSettingsPanelController({
       el('div', { className: 'ytfc-actions' }, [chatDesignResetBtn]),
     ]);
 
+    const displayPane = el('div', { className: 'ytfc-tab-pane', role: 'tabpanel', hidden: '' }, [
+      theaterHideHeader.row,
+      hideScrollbar.row,
+      chatPanelWidthRow,
+      el('div', { className: 'ytfc-actions' }, [displayResetBtn]),
+    ]);
+
     const optPane = el('div', { className: 'ytfc-tab-pane', role: 'tabpanel', hidden: '' }, [
       optVirtualChat.row,
       optDisableTicker.row,
@@ -925,12 +1069,17 @@ export function createSettingsPanelController({
 
     let activeTab = 'flow';
     function selectTab(nextTab) {
-      activeTab = nextTab === 'chat' || nextTab === 'opt' ? nextTab : 'flow';
+      activeTab =
+        nextTab === 'chat' || nextTab === 'opt' || (!isEmbed && nextTab === 'display')
+          ? nextTab
+          : 'flow';
       flowTabBtn.setAttribute('aria-selected', String(activeTab === 'flow'));
       chatTabBtn.setAttribute('aria-selected', String(activeTab === 'chat'));
+      displayTabBtn.setAttribute('aria-selected', String(activeTab === 'display'));
       optTabBtn.setAttribute('aria-selected', String(activeTab === 'opt'));
       flowPane.hidden = activeTab !== 'flow';
       chatPane.hidden = activeTab !== 'chat';
+      displayPane.hidden = activeTab !== 'display';
       optPane.hidden = activeTab !== 'opt';
       body.scrollTop = 0;
     }
@@ -957,6 +1106,18 @@ export function createSettingsPanelController({
         selectTab('chat');
       },
     });
+    const displayTabBtn = el('button', {
+      type: 'button',
+      role: 'tab',
+      className: 'ytfc-tab-btn',
+      'aria-selected': 'false',
+      hidden: isEmbed ? '' : undefined,
+      textContent: '表示',
+      onClick: (e) => {
+        e.stopPropagation();
+        selectTab('display');
+      },
+    });
     const optTabBtn = el('button', {
       type: 'button',
       role: 'tab',
@@ -971,10 +1132,16 @@ export function createSettingsPanelController({
     const tabsBar = el('div', { className: 'ytfc-tabs', role: 'tablist' }, [
       flowTabBtn,
       chatTabBtn,
+      displayTabBtn,
       optTabBtn,
     ]);
 
-    const body = el('div', { className: 'ytfc-panel-body' }, [flowPane, chatPane, optPane]);
+    const body = el('div', { className: 'ytfc-panel-body' }, [
+      flowPane,
+      chatPane,
+      displayPane,
+      optPane,
+    ]);
 
     // Prevent clicks inside our panel from bubbling to YouTube's popup close handlers
     panel.addEventListener('click', (e) => e.stopPropagation());
@@ -1022,6 +1189,13 @@ export function createSettingsPanelController({
       optRenderLiteVal: optRenderLite.valEl,
       optDisableTickerSwitch: optDisableTicker.switchEl,
       optDisableTickerVal: optDisableTicker.valEl,
+      theaterHideHeaderSwitch: theaterHideHeader.switchEl,
+      theaterHideHeaderVal: theaterHideHeader.valEl,
+      hideScrollbarSwitch: hideScrollbar.switchEl,
+      hideScrollbarVal: hideScrollbar.valEl,
+      chatPanelWidthInput,
+      chatPanelWidthVal,
+      chatWidthPresetBtns,
       chatFontSelect,
       chatCustomFontInput,
       chatTwoLineSwitch,

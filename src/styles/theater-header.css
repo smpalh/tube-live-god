@@ -1,0 +1,175 @@
+/* ---------------------------------------------------------------------------
+ * Theater Mode Auto-Hide Masthead & Expanded Player / Chat Layout
+ * Scoped strictly to html.ytfc-theater-active (only active on YouTube watch
+ * pages in theater mode while not fullscreen and setting is enabled).
+ * --------------------------------------------------------------------------- */
+
+/* 1. Zero out YouTube's hidden-masthead offset token on ytd-app so fixed side chat
+      and engagement panels move flush to top: 0 while keeping #masthead-container 56px tall */
+html.ytfc-theater-active ytd-app {
+  --ytd-masthead-height-accounting-for-hidden: 0px !important;
+}
+
+/* 2. Remove top masthead margin from page-manager so player starts flush at viewport top */
+html.ytfc-theater-active ytd-page-manager#page-manager,
+html.ytfc-theater-active #page-manager.ytd-app {
+  margin-top: 0 !important;
+  padding-top: 0 !important;
+}
+
+/* 3. Slide masthead off-screen without visibility:hidden so '/' search shortcut still focuses */
+html.ytfc-theater-active #masthead-container.ytd-app {
+  top: 0 !important;
+  transform: translateY(-100%) !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition:
+    transform 0.18s cubic-bezier(0.2, 0, 0, 1),
+    opacity 0.14s ease !important;
+}
+
+/* Reveal masthead as an overlay (zero layout shift) on top-edge hover or focus-within */
+html.ytfc-theater-active.ytfc-theater-header-open #masthead-container.ytd-app,
+html.ytfc-theater-active #masthead-container.ytd-app:focus-within {
+  transform: translateY(0) !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.38);
+}
+
+/* Keep revealed masthead in light theme when YouTube itself is in light mode */
+html.ytfc-theater-active:not([dark]) ytd-masthead:not([page-dark-theme]) #background.ytd-masthead {
+  background: var(--yt-spec-base-background, #ffffff) !important;
+}
+
+/* 4. Thin invisible hover sensor along the top viewport edge (works even above chat iframe) */
+#ytfc-theater-header-trigger {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline: 0;
+  height: 8px;
+  z-index: 2021;
+  background: transparent;
+  pointer-events: none;
+  display: none;
+}
+
+html.ytfc-theater-active #ytfc-theater-header-trigger {
+  display: block;
+  pointer-events: auto;
+}
+
+html.ytfc-theater-active.ytfc-theater-header-open #ytfc-theater-header-trigger {
+  pointer-events: none;
+}
+
+/* 5. Zero out masthead height tokens inside watch layout only (never touching #masthead-container) */
+html.ytfc-theater-active :is(ytd-watch-flexy, ytd-watch-grid)[theater]:not([fullscreen]) {
+  --ytd-masthead-height: 0px !important;
+  --ytd-masthead-height-absolute: 0px !important;
+  --ytd-masthead-height-accounting-for-hidden: 0px !important;
+  --ytd-toolbar-height: 0px !important;
+  --ytd-watch-flexy-masthead-height: 0px !important;
+}
+
+/* 6. Expand theater player max-height up to full viewport height */
+html.ytfc-theater-active
+  :is(ytd-watch-flexy, ytd-watch-grid):is([theater], [full-bleed-player]):not([fullscreen])
+  :is(
+    #full-bleed-container,
+    #player-full-bleed-container,
+    #player-wide-container,
+    #player-theater-container
+  ) {
+  max-height: 100vh !important;
+  max-height: 100dvh !important;
+}
+
+/* 7. When side chat / panels are fixed beside the theater player ([fixed-panels]),
+      size #full-bleed-container to the exact 16:9 height of the remaining player width
+      (clamped to 100dvh) so the video starts flush at y=0 with no top letterbox gap */
+html.ytfc-theater-active
+  :is(ytd-watch-flexy, ytd-watch-grid)[theater][fixed-panels]:not([fullscreen])
+  #full-bleed-container {
+  height: calc(
+    (
+        100vw - var(--ytd-watch-flexy-scrollbar-width, 0px) -
+          var(--ytd-watch-flexy-sidebar-width, 402px)
+      ) *
+      9 / 16
+  ) !important;
+  min-height: 0 !important;
+  max-height: 100vh !important;
+  max-height: 100dvh !important;
+}
+
+/* 8. Move fixed side live chat (#columns > #chat-container > #chat) flush to top: 0
+      and stretch it to full viewport height (100dvh) */
+html.ytfc-theater-active
+  :is(ytd-watch-flexy, ytd-watch-grid)[theater][fixed-panels]:not([fullscreen])
+  :is(#chat.ytd-watch-flexy, ytd-live-chat-frame#chat):not([collapsed]):not([hidden]) {
+  top: 0 !important;
+  bottom: 0 !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  max-height: 100vh !important;
+  max-height: 100dvh !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.ytfc-theater-active #masthead-container.ytd-app,
+  html.ytfc-theater-active
+    :is(ytd-watch-flexy, ytd-watch-grid)[theater][fixed-panels]:not([fullscreen])
+    :is(#chat.ytd-watch-flexy, ytd-live-chat-frame#chat) {
+    transition: none !important;
+  }
+}
+
+/* 9. Custom live chat panel width (independent of theater header auto-hide; works in both
+      theater fixed-panels and 2-column watch mode while chat is expanded) */
+html.ytfc-chat-width-custom
+  :is(ytd-watch-flexy, ytd-watch-grid):not([fullscreen]):is(
+    [fixed-panels],
+    [is-two-columns_]
+  )[live-chat-present-and-expanded] {
+  --ytd-watch-flexy-sidebar-width: clamp(220px, var(--ytfc-chat-width, 402px), 60vw) !important;
+  --ytd-watch-flexy-sidebar-min-width: min(
+    320px,
+    clamp(220px, var(--ytfc-chat-width, 402px), 60vw)
+  ) !important;
+}
+
+html.ytfc-chat-width-custom
+  :is(ytd-watch-flexy, ytd-watch-grid):not([fullscreen]):is([fixed-panels], [is-two-columns_]):has(
+    ytd-live-chat-frame#chat:not([collapsed]):not([hidden])
+  ) {
+  --ytd-watch-flexy-sidebar-width: clamp(220px, var(--ytfc-chat-width, 402px), 60vw) !important;
+  --ytd-watch-flexy-sidebar-min-width: min(
+    320px,
+    clamp(220px, var(--ytfc-chat-width, 402px), 60vw)
+  ) !important;
+}
+
+html.ytfc-chat-width-custom
+  :is(ytd-watch-flexy, ytd-watch-grid):not([fullscreen])
+  ytd-live-chat-frame#chat:not([collapsed]):not([hidden]) {
+  min-width: 0 !important;
+}
+
+/* 10. Hide page scrollbar on watch pages without disabling wheel/keyboard scrolling,
+       and zero out YouTube's scrollbar-width token so player/chat reclaim the full width */
+html.ytfc-hide-scrollbar,
+html.ytfc-hide-scrollbar body {
+  scrollbar-width: none !important;
+}
+
+html.ytfc-hide-scrollbar::-webkit-scrollbar,
+html.ytfc-hide-scrollbar body::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
+  --ytd-watch-flexy-scrollbar-width: 0px !important;
+}

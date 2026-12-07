@@ -570,11 +570,17 @@ export function createVirtualChatController({
   let rootEl = null;
   let viewportEl = null;
   let listEl = null;
+  let scrollbarEl = null;
+  let scrollbarThumbEl = null;
   let scrollBtnEl = null;
   let resizeObserver = null;
   let mountObserver = null;
   let mountObserverMode = 'none'; // 'none' | 'shallow' | 'bootstrap'
   let mountedHostEl = null;
+
+  let lastThumbH = -1;
+  let lastThumbY = -1;
+  let scrollbarDrag = null;
 
   let viewportHeight = 480;
   let viewportWidth = 0;
@@ -667,10 +673,74 @@ export function createVirtualChatController({
     return Math.max(0, (viewportEl.scrollHeight || 0) - vh);
   }
 
+  function syncOverlayScrollbar() {
+    if (!viewportEl || !scrollbarEl || !scrollbarThumbEl) return;
+    const clientH = viewportEl.clientHeight || 0;
+    const scrollH = viewportEl.scrollHeight || 0;
+    const maxScroll = scrollH - clientH;
+
+    if (clientH <= 0 || maxScroll <= 1) {
+      if (!scrollbarEl.hidden) {
+        scrollbarEl.hidden = true;
+      }
+      return;
+    }
+
+    if (scrollbarEl.hidden) {
+      scrollbarEl.hidden = false;
+    }
+
+    const trackH = Math.max(1, clientH - 4);
+    const thumbH = Math.max(24, Math.min(trackH, Math.round((clientH / scrollH) * trackH)));
+    const maxThumbY = Math.max(0, trackH - thumbH);
+    const curScroll = Math.max(0, Math.min(maxScroll, viewportEl.scrollTop || 0));
+    const thumbY = maxThumbY > 0 ? Math.round((curScroll / maxScroll) * maxThumbY) : 0;
+
+    if (thumbH !== lastThumbH) {
+      lastThumbH = thumbH;
+      scrollbarThumbEl.style.height = `${thumbH}px`;
+    }
+    if (thumbY !== lastThumbY) {
+      lastThumbY = thumbY;
+      scrollbarThumbEl.style.transform = `translateY(${thumbY}px)`;
+    }
+  }
+
+  function applyScrollbarScrollTop(targetScrollTop) {
+    if (!viewportEl) return;
+    const maxScroll = getBottomScrollTop();
+    const clamped = Math.max(0, Math.min(maxScroll, targetScrollTop));
+    viewportEl.scrollTop = clamped;
+    lastScrollTop = viewportEl.scrollTop;
+
+    const distFromBottom = maxScroll - lastScrollTop;
+    if (distFromBottom > REENGAGE_BOTTOM_THRESHOLD_PX) {
+      if (autoScroll) {
+        autoScroll = false;
+        needsBottomSnap = false;
+        if (scrollBtnEl) {
+          scrollBtnEl.hidden = false;
+        }
+      }
+    } else if (!autoScroll) {
+      autoScroll = true;
+      if (scrollBtnEl) {
+        scrollBtnEl.hidden = true;
+      }
+      if (model.items.length > maxHistory) {
+        needsTrimToMax = true;
+        needsBottomSnap = true;
+        scheduleRender(true);
+      }
+    }
+    syncOverlayScrollbar();
+  }
+
   function snapToBottom() {
     if (!viewportEl) return;
     viewportEl.scrollTop = viewportEl.scrollHeight;
     lastScrollTop = viewportEl.scrollTop;
+    syncOverlayScrollbar();
   }
 
   function syncDesignToRoot() {
@@ -703,6 +773,96 @@ export function createVirtualChatController({
     listEl = doc.createElement('div');
     listEl.className = 'ytvc-list';
     viewportEl.appendChild(listEl);
+
+    scrollbarEl = doc.createElement('div');
+    scrollbarEl.className = 'ytvc-scrollbar';
+    scrollbarEl.setAttribute?.('aria-hidden', 'true');
+    scrollbarEl.hidden = true;
+
+    scrollbarThumbEl = doc.createElement('div');
+    scrollbarThumbEl.className = 'ytvc-scrollbar-thumb';
+    scrollbarEl.appendChild(scrollbarThumbEl);
+
+    scrollbarThumbEl.addEventListener('pointerdown', (e) => {
+      if (!viewportEl) return;
+      if (typeof e.button === 'number' && e.button !== 0) return;
+      clearResizeGraceOnUserInput();
+      e.preventDefault?.();
+      e.stopPropagation?.();
+      const clientH = viewportEl.clientHeight || 0;
+      const scrollH = viewportEl.scrollHeight || 0;
+      const maxScroll = Math.max(0, scrollH - clientH);
+      const trackH = Math.max(1, clientH - 4);
+      const thumbH = Math.max(24, Math.min(trackH, Math.round((clientH / scrollH) * trackH)));
+      const maxThumbY = Math.max(0, trackH - thumbH);
+      if (maxScroll <= 0 || maxThumbY <= 0) return;
+
+      scrollbarDrag = {
+        pointerId: e.pointerId,
+        startY: e.clientY,
+        startScrollTop: viewportEl.scrollTop || 0,
+        maxScroll,
+        maxThumbY,
+      };
+      scrollbarEl.classList.add('ytvc-dragging');
+      scrollbarThumbEl.setPointerCapture?.(e.pointerId);
+    });
+
+    scrollbarThumbEl.addEventListener('pointermove', (e) => {
+      if (!scrollbarDrag) return;
+      if (
+        scrollbarDrag.pointerId !== undefined &&
+        e.pointerId !== undefined &&
+        e.pointerId !== scrollbarDrag.pointerId
+      ) {
+        return;
+      }
+      const deltaY = e.clientY - scrollbarDrag.startY;
+      const nextTop =
+        scrollbarDrag.startScrollTop + (deltaY / scrollbarDrag.maxThumbY) * scrollbarDrag.maxScroll;
+      applyScrollbarScrollTop(nextTop);
+    });
+
+    const endScrollbarDrag = (e) => {
+      if (!scrollbarDrag) return;
+      if (
+        scrollbarDrag.pointerId !== undefined &&
+        e?.pointerId !== undefined &&
+        e.pointerId !== scrollbarDrag.pointerId
+      ) {
+        return;
+      }
+      if (scrollbarDrag.pointerId !== undefined) {
+        try {
+          scrollbarThumbEl.releasePointerCapture?.(scrollbarDrag.pointerId);
+        } catch {
+          // ignore
+        }
+      }
+      scrollbarDrag = null;
+      scrollbarEl.classList.remove('ytvc-dragging');
+    };
+    scrollbarThumbEl.addEventListener('pointerup', endScrollbarDrag);
+    scrollbarThumbEl.addEventListener('pointercancel', endScrollbarDrag);
+
+    scrollbarEl.addEventListener('pointerdown', (e) => {
+      if (!viewportEl || e.target !== scrollbarEl) return;
+      if (typeof e.button === 'number' && e.button !== 0) return;
+      clearResizeGraceOnUserInput();
+      e.preventDefault?.();
+      const clientH = viewportEl.clientHeight || 0;
+      const scrollH = viewportEl.scrollHeight || 0;
+      const maxScroll = Math.max(0, scrollH - clientH);
+      if (maxScroll <= 0) return;
+      const rect = scrollbarEl.getBoundingClientRect?.();
+      const trackTop = rect ? rect.top + 2 : 2;
+      const trackH = Math.max(1, (rect ? rect.height : clientH) - 4);
+      const thumbH = Math.max(24, Math.min(trackH, Math.round((clientH / scrollH) * trackH)));
+      const maxThumbY = Math.max(1, trackH - thumbH);
+      const clickOffset = e.clientY - trackTop - thumbH / 2;
+      const ratio = Math.max(0, Math.min(1, clickOffset / maxThumbY));
+      applyScrollbarScrollTop(ratio * maxScroll);
+    });
 
     scrollBtnEl = doc.createElement('button');
     scrollBtnEl.type = 'button';
@@ -774,6 +934,7 @@ export function createVirtualChatController({
         if (autoScroll && withinResizeGrace) {
           needsBottomSnap = true;
           scheduleRender(true);
+          syncOverlayScrollbar();
           return;
         }
 
@@ -805,11 +966,13 @@ export function createVirtualChatController({
             }
           }
         }
+        syncOverlayScrollbar();
       },
       { passive: true },
     );
 
     rootEl.appendChild(viewportEl);
+    rootEl.appendChild(scrollbarEl);
     rootEl.appendChild(scrollBtnEl);
     return rootEl;
   }
@@ -959,6 +1122,8 @@ export function createVirtualChatController({
               scrollBtnEl.hidden = true;
             }
             scheduleRender(true);
+          } else {
+            syncOverlayScrollbar();
           }
         }
       });
@@ -1074,6 +1239,7 @@ export function createVirtualChatController({
     if (scrollBtnEl) {
       scrollBtnEl.hidden = autoScroll;
     }
+    syncOverlayScrollbar();
   }
 
   function scheduleRender(immediate = false) {
@@ -1506,6 +1672,9 @@ export function createVirtualChatController({
     dirtyUids.clear();
     domPools.clearPools();
     isMounted = false;
+    scrollbarDrag = null;
+    lastThumbH = -1;
+    lastThumbY = -1;
   }
 
   return {

@@ -38,6 +38,7 @@ export function initOptimizers() {
     renderLite.setEnabled(s.optRenderLite);
     renderLite.setDisableTicker(s.optDisableTicker);
     if (chatInterceptor) {
+      chatInterceptor.setEnabled(s.optVirtualChat);
       chatInterceptor.setStripTicker(s.optDisableTicker);
     }
   }

@@ -2,8 +2,51 @@
 // Settings Persistence (GM_getValue / GM_setValue) & Style Computation
 // ---------------------------------------------------------------------------
 
-import { DEFAULT_SETTINGS, FONT_PRESETS, STORAGE_KEY } from './constants.js';
+import {
+  DEFAULT_CHAT_PANEL_WIDTH,
+  DEFAULT_SETTINGS,
+  FONT_PRESETS,
+  MAX_CHAT_PANEL_WIDTH,
+  MIN_CHAT_PANEL_WIDTH,
+  STORAGE_KEY,
+} from './constants.js';
 import { clamp } from './utils.js';
+
+const VIRTUAL_CHAT_MODE_HINT_KEY = 'ytfc_virtual_chat_mode_hint';
+const VIRTUAL_CHAT_MODE_HINT_TTL_MS = 15000;
+
+export function writeVirtualChatModeHint(enabled) {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(
+        VIRTUAL_CHAT_MODE_HINT_KEY,
+        JSON.stringify({ enabled: Boolean(enabled), ts: Date.now() }),
+      );
+    }
+  } catch {
+    // Ignore restricted storage errors (e.g. third-party embed iframes)
+  }
+}
+
+export function readVirtualChatModeHint(maxAgeMs = VIRTUAL_CHAT_MODE_HINT_TTL_MS) {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(VIRTUAL_CHAT_MODE_HINT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      !parsed ||
+      typeof parsed.enabled !== 'boolean' ||
+      typeof parsed.ts !== 'number' ||
+      Date.now() - parsed.ts > maxAgeMs
+    ) {
+      return null;
+    }
+    return parsed.enabled;
+  } catch {
+    return null;
+  }
+}
 
 export function sanitizeSettings(raw) {
   const s = Object.assign({}, DEFAULT_SETTINGS, raw && typeof raw === 'object' ? raw : {});
@@ -45,6 +88,17 @@ export function sanitizeSettings(raw) {
   s.optRenderLite = Boolean(s.optRenderLite);
   s.optDisableTicker = Boolean(s.optDisableTicker);
   s.optHideChatAvatars = Boolean(s.optHideChatAvatars);
+  s.theaterHideHeader = Boolean(s.theaterHideHeader);
+  s.hideScrollbar = Boolean(s.hideScrollbar);
+  s.chatPanelWidth = Math.round(
+    clamp(
+      Number.isFinite(Number(s.chatPanelWidth))
+        ? Number(s.chatPanelWidth)
+        : DEFAULT_CHAT_PANEL_WIDTH,
+      MIN_CHAT_PANEL_WIDTH,
+      MAX_CHAT_PANEL_WIDTH,
+    ),
+  );
   if (!FONT_PRESETS.some((p) => p.id === s.chatFontPreset)) {
     s.chatFontPreset = DEFAULT_SETTINGS.chatFontPreset;
   }
@@ -102,9 +156,19 @@ export function sanitizeSettings(raw) {
 export function loadSettings() {
   try {
     const stored = typeof GM_getValue === 'function' ? GM_getValue(STORAGE_KEY, null) : null;
-    return sanitizeSettings(stored);
+    const sanitized = sanitizeSettings(stored);
+    const modeHint = readVirtualChatModeHint();
+    if (modeHint !== null) {
+      sanitized.optVirtualChat = modeHint;
+    }
+    return sanitized;
   } catch {
-    return sanitizeSettings(null);
+    const fallback = sanitizeSettings(null);
+    const modeHint = readVirtualChatModeHint();
+    if (modeHint !== null) {
+      fallback.optVirtualChat = modeHint;
+    }
+    return fallback;
   }
 }
 

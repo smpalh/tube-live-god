@@ -242,8 +242,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 }
 /* Settings Panel Top Tabs */
 .ytfc-tabs {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  display: flex;
   gap: 4px;
   padding: 6px 10px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
@@ -251,6 +250,7 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
   flex-shrink: 0;
 }
 .ytfc-tab-btn {
+  flex: 1 1 auto;
   border: none;
   background: transparent;
   color: #bbb;
@@ -263,6 +263,9 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
   transition:
     background-color 0.12s ease,
     color 0.12s ease;
+}
+.ytfc-tab-btn[hidden] {
+  display: none !important;
 }
 .ytfc-tab-btn[aria-selected='true'] {
   background: rgba(255, 255, 255, 0.18);
@@ -402,8 +405,28 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
 .ytfc-text-input::placeholder {
   color: rgba(255, 255, 255, 0.45);
 }
+.ytfc-number-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ytfc-number-input {
+  width: 96px;
+  font-variant-numeric: tabular-nums;
+}
+.ytfc-number-unit {
+  font-size: 12px;
+  color: #ddd;
+  flex-shrink: 0;
+}
+.ytfc-number-hint {
+  margin-inline-start: auto;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.55);
+  font-variant-numeric: tabular-nums;
+}
 
-/* Segmented Control (Auto Scaling vs Fixed px) */
+/* Segmented Control (Auto Scaling vs Fixed px / Width Presets) */
 .ytfc-segmented {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -411,6 +434,9 @@ button.ytfc-embed-toggle-btn[aria-pressed='false'] svg {
   background: rgba(255, 255, 255, 0.08);
   padding: 3px;
   border-radius: 5px;
+}
+.ytfc-segmented.ytfc-segmented-3 {
+  grid-template-columns: repeat(3, 1fr);
 }
 .ytfc-seg-btn {
   border: none;

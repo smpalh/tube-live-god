@@ -82,13 +82,6 @@ html.ytfc-render-lite yt-live-chat-item-list-renderer #items > * {
   will-change: auto !important;
 }
 
-html.ytfc-render-lite yt-live-chat-renderer #action-panel,
-html.ytfc-render-lite yt-live-chat-renderer #panel-pages,
-html.ytfc-render-lite yt-live-chat-header-renderer,
-html.ytfc-render-lite yt-live-chat-banner-manager {
-  contain: layout style;
-}
-
 /* 5. Remove expensive animated thumbnail hover preview overlays, floating reaction bursts & backdrop blur */
 html.ytfc-render-lite ytd-moving-thumbnail-renderer,
 html.ytfc-render-lite .ytp-ce-element-shadow,
