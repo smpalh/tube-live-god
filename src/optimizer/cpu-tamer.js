@@ -4,11 +4,53 @@
 // Inspired by YouTube CPU Tamer by AnimationFrame, redesigned with a zero-idle-loop
 // earliest-deadline wake timer + single rAF batch flush so nothing spins when idle.
 
-const BG_MIN_INTERVAL_MS = 1000;
-const BG_MIN_TIMEOUT_MS = 250;
-const VISIBLE_MIN_INTERVAL_MS = 32;
+const BG_MIN_INTERVAL_MS = 2000;
+const BG_SPIN_THROTTLE_MS = 250;
+const BG_HIDE_GRACE_MS = 3000;
+const BG_SHORT_TIMEOUT_MS = 100;
+const BG_SPIN_WINDOW_MS = 1000;
+const BG_SPIN_THRESHOLD = 8;
+const VISIBLE_MIN_INTERVAL_MS = 50;
 const RAF_SAFETY_FALLBACK_MS = 120;
-const COALESCE_WINDOW_MS = 8;
+const COALESCE_WINDOW_MS = 16;
+const PAGEHIDE_FLUSH_HORIZON_MS = 1500;
+
+// Binary min-heap keyed by `dueAt` with lazy deletion (trades extra array entries
+// for O(1) earliest-deadline lookup instead of O(N) full Map scans on every timer op).
+function heapPush(heap, entry) {
+  let idx = heap.length;
+  heap.push(entry);
+  while (idx > 0) {
+    const parent = (idx - 1) >> 1;
+    if (heap[parent].dueAt <= entry.dueAt) break;
+    heap[idx] = heap[parent];
+    idx = parent;
+  }
+  heap[idx] = entry;
+}
+
+function heapPop(heap) {
+  const len = heap.length;
+  if (len === 0) return null;
+  const top = heap[0];
+  const last = heap.pop();
+  if (len > 1) {
+    let idx = 0;
+    const half = (len - 1) >> 1;
+    while (idx < half) {
+      let child = (idx << 1) + 1;
+      const right = child + 1;
+      if (right < len - 1 && heap[right].dueAt < heap[child].dueAt) {
+        child = right;
+      }
+      if (last.dueAt <= heap[child].dueAt) break;
+      heap[idx] = heap[child];
+      idx = child;
+    }
+    heap[idx] = last;
+  }
+  return top;
+}
 
 function invokeTimerCallback(targetWin, fn, args) {
   if (typeof fn === 'function') {
@@ -56,16 +98,47 @@ export function installCpuTamer(targetWin, { enabled = true } = {}) {
   const perf = targetWin.performance;
   const nowMs = () => (perf && typeof perf.now === 'function' ? perf.now() : Date.now());
   const isHidden = () => Boolean(targetWin.document && targetWin.document.hidden);
+  const isTopFrame = Boolean(targetWin.self && targetWin.top && targetWin.self === targetWin.top);
 
   let isEnabled = Boolean(enabled);
   let nextSyntheticId = 1_000_000;
-  // Map<id, { id, fn, args, interval, dueAt, isInterval }>
+  // Map<id, { id, fn, args, interval, dueAt, isInterval, version }>
   const tasks = new Map();
+  // Min-heap of { id, dueAt, version } for O(1) earliest deadline lookup
+  const deadlineHeap = [];
+  // Reusable scratch buffer to avoid per-flush array allocations
+  const dueList = [];
   let wakeTimerId = null;
   let wakeTargetAt = Infinity;
   let rafPendingId = 0;
   let rafFallbackId = null;
   let flushCount = 0;
+  let hiddenSinceMs = isHidden() ? nowMs() : 0;
+  let bgShortWindowStart = 0;
+  let bgShortCount = 0;
+
+  function peekEarliestDueAt() {
+    while (deadlineHeap.length > 0) {
+      const top = deadlineHeap[0];
+      const live = tasks.get(top.id);
+      if (live && live.version === top.version) {
+        return top.dueAt;
+      }
+      heapPop(deadlineHeap);
+    }
+    return Infinity;
+  }
+
+  function pushTaskDeadline(task) {
+    heapPush(deadlineHeap, { id: task.id, dueAt: task.dueAt, version: task.version });
+    // Compact stale tombstones only if heap grows disproportionately large
+    if (deadlineHeap.length > 256 && deadlineHeap.length > tasks.size * 4) {
+      deadlineHeap.length = 0;
+      for (const live of tasks.values()) {
+        heapPush(deadlineHeap, { id: live.id, dueAt: live.dueAt, version: live.version });
+      }
+    }
+  }
 
   function clearWakeSchedule() {
     if (wakeTimerId !== null) {
@@ -88,16 +161,17 @@ export function installCpuTamer(targetWin, { enabled = true } = {}) {
 
   function schedulePump() {
     if (tasks.size === 0) {
+      deadlineHeap.length = 0;
       clearWakeSchedule();
       clearRafSchedule();
       return;
     }
 
-    let earliest = Infinity;
-    for (const task of tasks.values()) {
-      if (task.dueAt < earliest) {
-        earliest = task.dueAt;
-      }
+    const earliest = peekEarliestDueAt();
+    if (!Number.isFinite(earliest)) {
+      clearWakeSchedule();
+      clearRafSchedule();
+      return;
     }
 
     const now = nowMs();
@@ -110,7 +184,7 @@ export function installCpuTamer(targetWin, { enabled = true } = {}) {
     }
 
     // Only reschedule wake timer if new deadline is meaningfully earlier or none is pending
-    if (wakeTimerId === null || earliest + 2 < wakeTargetAt) {
+    if (wakeTimerId === null || earliest + 4 < wakeTargetAt) {
       clearWakeSchedule();
       wakeTargetAt = earliest;
       wakeTimerId = origSetTimeout(() => {
@@ -144,8 +218,9 @@ export function installCpuTamer(targetWin, { enabled = true } = {}) {
       flushDueTasks();
     });
 
-    // Safety fallback in case this frame is an occluded/offscreen iframe where rAF is paused
-    if (rafFallbackId === null) {
+    // Safety fallback only needed in iframes (occluded/offscreen iframes may pause rAF);
+    // visible top-level frames never stall rAF, avoiding per-frame setTimeout/clearTimeout churn.
+    if (!isTopFrame && rafFallbackId === null) {
       rafFallbackId = origSetTimeout(() => {
         rafFallbackId = null;
         if (rafPendingId) {
@@ -162,17 +237,22 @@ export function installCpuTamer(targetWin, { enabled = true } = {}) {
     flushCount++;
 
     const now = nowMs();
+    const cutoff = now + COALESCE_WINDOW_MS;
     const hidden = isHidden();
-    const dueList = [];
+    dueList.length = 0;
 
-    for (const task of tasks.values()) {
-      if (task.dueAt <= now + COALESCE_WINDOW_MS) {
+    while (deadlineHeap.length > 0 && deadlineHeap[0].dueAt <= cutoff) {
+      const entry = heapPop(deadlineHeap);
+      const task = tasks.get(entry.id);
+      if (task && task.version === entry.version) {
         dueList.push(task);
       }
     }
 
-    for (let i = 0; i < dueList.length; i++) {
+    const count = dueList.length;
+    for (let i = 0; i < count; i++) {
       const task = dueList[i];
+      dueList[i] = null;
       // Task might have been cleared by an earlier callback in this same batch
       if (!tasks.has(task.id)) continue;
 
@@ -181,6 +261,8 @@ export function installCpuTamer(targetWin, { enabled = true } = {}) {
           ? Math.max(task.interval, BG_MIN_INTERVAL_MS)
           : Math.max(task.interval, VISIBLE_MIN_INTERVAL_MS);
         task.dueAt = now + effectiveInterval;
+        task.version++;
+        pushTaskDeadline(task);
       } else {
         tasks.delete(task.id);
       }
@@ -194,6 +276,7 @@ export function installCpuTamer(targetWin, { enabled = true } = {}) {
         }, 0);
       }
     }
+    dueList.length = 0;
 
     schedulePump();
   }
@@ -208,24 +291,48 @@ export function installCpuTamer(targetWin, { enabled = true } = {}) {
       return origSetTimeout(fn, delay, ...args);
     }
     const rawDelay = normalizeDelay(delay);
-    const hidden = isHidden();
 
-    // Keep immediate 0ms micro-yields snappy when visible so UI startup/hydration is never sluggish
-    if (rawDelay === 0 && !hidden) {
+    // Keep immediate 0ms micro-yields & event-driven saves (e.g. watchtime persistence)
+    // completely unthrottled whether visible or hidden.
+    if (rawDelay === 0) {
       return origSetTimeout(fn, 0, ...args);
     }
 
-    const effectiveDelay =
-      hidden && rawDelay > 0 ? Math.max(rawDelay, BG_MIN_TIMEOUT_MS) : rawDelay;
+    const now = nowMs();
+    const hidden = isHidden();
+    let effectiveDelay = rawDelay;
+
+    // Never delay normal one-shot timers (such as YouTube's /api/stats/watchtime progress saves)
+    // in background tabs. Only throttle sustained tight short-timeout spin loops after a grace period.
+    if (hidden && rawDelay < BG_SHORT_TIMEOUT_MS) {
+      if (hiddenSinceMs === 0) {
+        hiddenSinceMs = now;
+      }
+      if (now - hiddenSinceMs >= BG_HIDE_GRACE_MS) {
+        if (now - bgShortWindowStart > BG_SPIN_WINDOW_MS) {
+          bgShortWindowStart = now;
+          bgShortCount = 1;
+        } else {
+          bgShortCount++;
+          if (bgShortCount >= BG_SPIN_THRESHOLD) {
+            effectiveDelay = BG_SPIN_THROTTLE_MS;
+          }
+        }
+      }
+    }
+
     const id = ++nextSyntheticId;
-    tasks.set(id, {
+    const task = {
       id,
       fn,
       args,
       interval: 0,
-      dueAt: nowMs() + effectiveDelay,
+      dueAt: now + effectiveDelay,
       isInterval: false,
-    });
+      version: 1,
+    };
+    tasks.set(id, task);
+    pushTaskDeadline(task);
     schedulePump();
     return id;
   }
@@ -241,14 +348,17 @@ export function installCpuTamer(targetWin, { enabled = true } = {}) {
       : Math.max(rawDelay, VISIBLE_MIN_INTERVAL_MS);
 
     const id = ++nextSyntheticId;
-    tasks.set(id, {
+    const task = {
       id,
       fn,
       args,
       interval: rawDelay,
       dueAt: nowMs() + effectiveDelay,
       isInterval: true,
-    });
+      version: 1,
+    };
+    tasks.set(id, task);
+    pushTaskDeadline(task);
     schedulePump();
     return id;
   }
@@ -256,6 +366,7 @@ export function installCpuTamer(targetWin, { enabled = true } = {}) {
   function patchedClearTimer(id) {
     if (tasks.delete(id)) {
       if (tasks.size === 0) {
+        deadlineHeap.length = 0;
         clearWakeSchedule();
         clearRafSchedule();
       }
@@ -266,30 +377,65 @@ export function installCpuTamer(targetWin, { enabled = true } = {}) {
   }
 
   const onVisibilityChange = () => {
-    if (tasks.size === 0) return;
-    if (!isHidden()) {
+    const hidden = isHidden();
+    if (!hidden) {
+      hiddenSinceMs = 0;
+      bgShortCount = 0;
+      if (tasks.size === 0) return;
       // Tab became visible again: wake up promptly so UI catches up immediately
       clearRafSchedule();
       clearWakeSchedule();
       const now = nowMs();
       for (const task of tasks.values()) {
-        if (
-          task.isInterval &&
-          task.dueAt > now + Math.max(task.interval, VISIBLE_MIN_INTERVAL_MS)
-        ) {
-          task.dueAt = now + Math.max(task.interval, VISIBLE_MIN_INTERVAL_MS);
+        if (task.isInterval) {
+          const visibleMin = Math.max(task.interval, VISIBLE_MIN_INTERVAL_MS);
+          if (task.dueAt > now + visibleMin) {
+            task.dueAt = now + visibleMin;
+            task.version++;
+            pushTaskDeadline(task);
+          }
         }
       }
       schedulePump();
     } else {
+      hiddenSinceMs = nowMs();
+      bgShortCount = 0;
+      if (tasks.size === 0) return;
       // Tab hidden: drop pending rAF and reschedule via native background timer
       clearRafSchedule();
       schedulePump();
     }
   };
 
+  // Flush any imminent one-shot timeouts immediately on page leave so watch-progress
+  // saves (e.g. /api/stats/watchtime) are never stranded in the synthetic queue.
+  const onPageLeave = () => {
+    if (tasks.size === 0) return;
+    const horizon = nowMs() + PAGEHIDE_FLUSH_HORIZON_MS;
+    const toFlush = [];
+    for (const task of tasks.values()) {
+      if (!task.isInterval && task.dueAt <= horizon) {
+        toFlush.push(task);
+      }
+    }
+    for (let i = 0; i < toFlush.length; i++) {
+      const task = toFlush[i];
+      if (!tasks.has(task.id)) continue;
+      tasks.delete(task.id);
+      try {
+        invokeTimerCallback(targetWin, task.fn, task.args);
+      } catch {
+        // ignore errors during teardown
+      }
+    }
+  };
+
   if (targetWin.document && typeof targetWin.document.addEventListener === 'function') {
     targetWin.document.addEventListener('visibilitychange', onVisibilityChange, { passive: true });
+  }
+  if (typeof targetWin.addEventListener === 'function') {
+    targetWin.addEventListener('pagehide', onPageLeave, { passive: true });
+    targetWin.addEventListener('beforeunload', onPageLeave, { passive: true });
   }
 
   try {
@@ -320,8 +466,14 @@ export function installCpuTamer(targetWin, { enabled = true } = {}) {
       clearWakeSchedule();
       clearRafSchedule();
       tasks.clear();
+      deadlineHeap.length = 0;
+      dueList.length = 0;
       if (targetWin.document && typeof targetWin.document.removeEventListener === 'function') {
         targetWin.document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+      if (typeof targetWin.removeEventListener === 'function') {
+        targetWin.removeEventListener('pagehide', onPageLeave);
+        targetWin.removeEventListener('beforeunload', onPageLeave);
       }
       try {
         targetWin.setTimeout = origSetTimeout;

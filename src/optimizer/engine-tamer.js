@@ -12,25 +12,34 @@ const RENDER_LITE_STYLE_ID = 'ytfc-render-lite-styles';
 const RENDER_LITE_CLASS = 'ytfc-render-lite';
 const HIDE_TICKER_CLASS = 'ytfc-hide-ticker';
 const TAB_HIDDEN_CLASS = 'ytfc-tab-hidden';
-const MEMORY_SWEEP_INTERVAL_MS = 15000;
+const MEMORY_SWEEP_INTERVAL_MS = 60000;
 const MAX_TICKER_ITEMS = 12;
+
+const cinematicsCanvasCache = typeof WeakMap === 'function' ? new WeakMap() : null;
 
 function isCinematicsCanvas(canvas) {
   if (!canvas || typeof canvas !== 'object') return false;
+  if (cinematicsCanvasCache) {
+    const cached = cinematicsCanvasCache.get(canvas);
+    if (cached !== undefined) return cached;
+  }
+  let matched = false;
   try {
     if (canvas.classList && canvas.classList.contains('ytp-cinematics-canvas')) {
-      return true;
-    }
-    if (
+      matched = true;
+    } else if (
       typeof canvas.closest === 'function' &&
       canvas.closest('#cinematics, #cinematics-container')
     ) {
-      return true;
+      matched = true;
     }
   } catch {
     // ignore
   }
-  return false;
+  if (cinematicsCanvasCache) {
+    cinematicsCanvasCache.set(canvas, matched);
+  }
+  return matched;
 }
 
 /**
@@ -58,6 +67,12 @@ export function installRenderLiteOptimizer(
   }
 
   const doc = targetWin.document;
+  const isLiveChatFrame = Boolean(
+    targetWin.location &&
+    typeof targetWin.location.pathname === 'string' &&
+    targetWin.location.pathname.startsWith('/live_chat'),
+  );
+  const processedImgs = typeof WeakSet === 'function' ? new WeakSet() : null;
   let isEnabled = Boolean(enabled);
   let isTickerDisabled = Boolean(disableTicker);
   let skippedCanvasDraws = 0;
@@ -117,33 +132,45 @@ export function installRenderLiteOptimizer(
     }
   }
 
+  function optimizeImagesInContainer(container) {
+    if (!container || typeof container.getElementsByTagName !== 'function') return;
+    const imgs = container.getElementsByTagName('img');
+    for (let i = 0; i < imgs.length; i++) {
+      const img = imgs[i];
+      if (processedImgs && processedImgs.has(img)) continue;
+      img.decoding = 'async';
+      if (!img.getAttribute('loading')) {
+        img.setAttribute('loading', 'lazy');
+      }
+      if (processedImgs) {
+        processedImgs.add(img);
+      }
+    }
+  }
+
   // ---- 2. Safe Memory Hygiene (lazy offscreen thumbnails, release preview videos, cap ticker) ----
   function runMemorySweep() {
     if (!isEnabled || !doc.body) return;
 
     try {
-      // Encourage async decoding & lazy loading on below-the-fold thumbnail images
-      const imgs = doc.querySelectorAll(
-        '#related img:not([decoding="async"]), #comments img:not([decoding="async"]), ytd-thumbnail img:not([decoding="async"])',
-      );
-      for (let i = 0; i < imgs.length; i++) {
-        const img = imgs[i];
-        img.decoding = 'async';
-        if (!img.getAttribute('loading')) {
-          img.setAttribute('loading', 'lazy');
-        }
+      // Only scan below-the-fold watch/browse containers on non-chat pages using fast scoped tag lookups
+      if (!isLiveChatFrame && typeof doc.getElementById === 'function') {
+        optimizeImagesInContainer(doc.getElementById('related'));
+        optimizeImagesInContainer(doc.getElementById('comments'));
       }
 
       // Clear or cap ticker items in /live_chat to prevent Polymer ticker timer/repaint CPU spikes
-      const tickerItems = doc.querySelector('yt-live-chat-ticker-renderer #items');
-      if (tickerItems) {
-        if (isTickerDisabled) {
-          if (tickerItems.children.length > 0) {
-            tickerItems.textContent = '';
-          }
-        } else if (tickerItems.children.length > MAX_TICKER_ITEMS) {
-          while (tickerItems.children.length > MAX_TICKER_ITEMS) {
-            tickerItems.lastElementChild?.remove();
+      if (isLiveChatFrame || typeof doc.querySelector === 'function') {
+        const tickerItems = doc.querySelector('yt-live-chat-ticker-renderer #items');
+        if (tickerItems) {
+          if (isTickerDisabled) {
+            if (tickerItems.children.length > 0) {
+              tickerItems.textContent = '';
+            }
+          } else if (tickerItems.children.length > MAX_TICKER_ITEMS) {
+            while (tickerItems.children.length > MAX_TICKER_ITEMS) {
+              tickerItems.lastElementChild?.remove();
+            }
           }
         }
       }

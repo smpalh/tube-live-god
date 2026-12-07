@@ -38,11 +38,27 @@ export function createDanmakuEngine({
   let timelinePaused = false;
   let suppressUntil = 0;
 
-  // Active flowing comments: Set<{ el, anim, lane, kind, width, velocity, durationMs, delayMs, startTime, useWallClock, poolable, finished }>
+  // Active flowing comments: Set<{ el, anim, lane, kind, width, velocity, durationMs, delayMs, startTime, useWallClock, poolMode, finished }>
   const activeComments = new Set();
   let laneLastItem = [];
   let overflowLaneCursor = 0;
   let previewThrottleTimer = null;
+  let cachedFontPreset = '';
+  let cachedCustomFont = '';
+  let cachedFontFamily = '';
+
+  function getMemoizedFontFamily(settings) {
+    if (
+      settings.fontPreset !== cachedFontPreset ||
+      settings.customFont !== cachedCustomFont ||
+      !cachedFontFamily
+    ) {
+      cachedFontPreset = settings.fontPreset;
+      cachedCustomFont = settings.customFont;
+      cachedFontFamily = computeFontFamily(settings);
+    }
+    return cachedFontFamily;
+  }
 
   function suppressFor(durationMs) {
     suppressUntil = performance.now() + durationMs;
@@ -78,8 +94,13 @@ export function createDanmakuEngine({
       laneLastItem[record.lane] = null;
     }
     record.el.remove();
-    if (record.poolable) {
+    if (record.poolMode === 'plain') {
       metricsCache.releasePlainTextNode(record.el);
+    } else if (
+      record.poolMode === 'rich' &&
+      typeof metricsCache.releaseRichCommentNode === 'function'
+    ) {
+      metricsCache.releaseRichCommentNode(record.el);
     }
   }
 
@@ -180,39 +201,30 @@ export function createDanmakuEngine({
     return false;
   }
 
-  function canAcceptMessage(msg, isPreview) {
-    if (!isPreview) {
-      const settings = getSettings();
-      const videoEl = getVideoEl();
-      if (!settings.enabled || document.hidden) return false;
-      if (videoEl && videoEl.paused) return false;
-      if (performance.now() < suppressUntil) return false;
-      if ((msg.kind === 'superchat' || msg.kind === 'supersticker') && !settings.showSuperChat) {
-        return false;
-      }
-      if (msg.kind === 'membership' && !settings.showMembership) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   function enqueueComments(messages, isPreview = false) {
     const overlayEl = getOverlayEl();
     const playerEl = getPlayerEl();
     if (!overlayEl || !playerEl || !Array.isArray(messages) || messages.length === 0) return;
 
+    const settings = getSettings();
+    const videoEl = getVideoEl();
+    const perfNow = performance.now();
+
+    // Hoist batch-wide gates outside the per-message loop
+    if (!isPreview) {
+      if (!settings.enabled || document.hidden) return;
+      if (videoEl && videoEl.paused) return;
+      if (perfNow < suppressUntil) return;
+    }
+
     const dims = ensurePlayerDimensions();
     if (!dims) return;
     const { width: playerWidth, height: playerHeight } = dims;
 
-    const settings = getSettings();
-    const videoEl = getVideoEl();
-    const perfNow = performance.now();
     const tNow = advanceTimeline(perfNow);
 
     const fontPx = getComputedFontSizePx();
-    const fontFamily = computeFontFamily(settings);
+    const fontFamily = getMemoizedFontFamily(settings);
     const laneHeight = Math.round(fontPx * 1.32);
     const topPadding = Math.max(6, Math.round(fontPx * 0.25));
     const usableHeight = Math.max(
@@ -229,10 +241,18 @@ export function createDanmakuEngine({
     const staged = [];
     let projectedCount = activeComments.size;
 
-    // Pure Write-Only Pass: measure width via Canvas/LRU cache (ZERO offsetWidth forced reflow!)
+    // Pure Write-Only Pass: measure width via Canvas/Generational cache (ZERO offsetWidth forced reflow!)
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i];
-      if (!msg || !canAcceptMessage(msg, isPreview)) continue;
+      if (!msg) continue;
+      if (!isPreview) {
+        if ((msg.kind === 'superchat' || msg.kind === 'supersticker') && !settings.showSuperChat) {
+          continue;
+        }
+        if (msg.kind === 'membership' && !settings.showMembership) {
+          continue;
+        }
+      }
 
       if (projectedCount >= MAX_CONCURRENT_COMMENTS) {
         if (msg.kind === 'normal' && !isPreview) {
@@ -270,7 +290,7 @@ export function createDanmakuEngine({
         delayMs,
         startTime: isPreview ? perfNow : tNow,
         useWallClock: Boolean(isPreview),
-        poolable: built.poolable,
+        poolMode: built.poolMode || (built.poolable ? 'plain' : 'none'),
         finished: false,
       };
 

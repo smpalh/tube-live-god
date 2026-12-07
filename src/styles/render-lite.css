@@ -43,12 +43,20 @@ html.ytfc-render-lite ytd-comments#comments {
   contain-intrinsic-size: auto none auto 600px;
 }
 
+html.ytfc-render-lite ytd-merch-shelf-renderer,
+html.ytfc-render-lite ytd-reel-shelf-renderer {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 280px;
+}
+
 @supports not (content-visibility: auto) {
   html.ytfc-render-lite #comments ytd-comment-thread-renderer,
   html.ytfc-render-lite #related ytd-compact-video-renderer,
   html.ytfc-render-lite #related yt-lockup-view-model,
   html.ytfc-render-lite ytd-rich-grid-renderer ytd-rich-item-renderer,
-  html.ytfc-render-lite ytd-comments#comments {
+  html.ytfc-render-lite ytd-comments#comments,
+  html.ytfc-render-lite ytd-merch-shelf-renderer,
+  html.ytfc-render-lite ytd-reel-shelf-renderer {
     contain: layout style paint;
   }
 }
@@ -75,20 +83,32 @@ html.ytfc-render-lite yt-live-chat-item-list-renderer #items > * {
 }
 
 html.ytfc-render-lite yt-live-chat-renderer #action-panel,
-html.ytfc-render-lite yt-live-chat-renderer #panel-pages {
+html.ytfc-render-lite yt-live-chat-renderer #panel-pages,
+html.ytfc-render-lite yt-live-chat-header-renderer,
+html.ytfc-render-lite yt-live-chat-banner-manager {
   contain: layout style;
 }
 
-/* 5. Remove expensive animated thumbnail hover preview overlays & skeleton shimmers */
+/* 5. Remove expensive animated thumbnail hover preview overlays, floating reaction bursts & backdrop blur */
 html.ytfc-render-lite ytd-moving-thumbnail-renderer,
-html.ytfc-render-lite .ytp-ce-element-shadow {
+html.ytfc-render-lite .ytp-ce-element-shadow,
+html.ytfc-render-lite yt-reaction-control-panel-overlay-view-model,
+html.ytfc-render-lite #reaction-control-panel-overlay {
   display: none !important;
 }
 
 html.ytfc-render-lite .yt-spec-touch-feedback-shape__fill,
-html.ytfc-render-lite tp-yt-paper-ripple {
+html.ytfc-render-lite tp-yt-paper-ripple,
+html.ytfc-render-lite ytd-thumbnail-overlay-loading-preview-renderer {
   transition: none !important;
   animation: none !important;
+}
+
+html.ytfc-render-lite ytd-masthead #background,
+html.ytfc-render-lite .ytp-popup,
+html.ytfc-render-lite .ytp-bezel {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 /* 6. Background Tab Super-Saver: freeze all non-essential CSS animations while hidden */

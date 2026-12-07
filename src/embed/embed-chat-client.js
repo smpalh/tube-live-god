@@ -5,23 +5,35 @@
 
 import { getPageWindow } from '../optimizer/page-env.js';
 import { EMBED_SLICE_INTERVAL_MS, MAX_WAAPI_DELAY_MS } from '../shared/constants.js';
-import { clamp, extractJsonObjectAfter, extractVideoIdFromUrl } from '../shared/utils.js';
+import {
+  clamp,
+  createGenerationalSet,
+  extractJsonObjectAfter,
+  extractVideoIdFromUrl,
+} from '../shared/utils.js';
 import { parseInnerTubeChatItem, parseInnerTubeContinuations } from './innertube-parser.js';
 
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+let cachedRawCookie = '';
+let cachedCookieMap = null;
 
 function readCookie(name) {
   try {
     const raw = typeof document !== 'undefined' ? document.cookie : '';
     if (!raw) return '';
-    const prefix = `${name}=`;
-    const parts = raw.split(';');
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i].trim();
-      if (part.startsWith(prefix)) {
-        return part.slice(prefix.length);
+    if (raw !== cachedRawCookie || !cachedCookieMap) {
+      cachedRawCookie = raw;
+      cachedCookieMap = new Map();
+      const parts = raw.split(';');
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i].trim();
+        const eq = part.indexOf('=');
+        if (eq > 0) {
+          cachedCookieMap.set(part.slice(0, eq), part.slice(eq + 1));
+        }
       }
     }
+    return cachedCookieMap.get(name) || '';
   } catch {
     // ignore cookie access restrictions
   }
@@ -57,8 +69,7 @@ export function createEmbedChatClient({
   isIngestionActive,
   onMessages,
 }) {
-  const MAX_SEEN_IDS = 2000;
-  const seenIds = new Set();
+  const seenIds = createGenerationalSet(10000);
 
   let currentVideoId = '';
   let noChatVideoId = '';
@@ -73,6 +84,7 @@ export function createEmbedChatClient({
   let gl = '';
   let authUser = '';
   let delegatedSessionId = '';
+  let cachedWebContext = null;
 
   let initialContinuation = '';
   let nextContinuation = '';
@@ -82,6 +94,7 @@ export function createEmbedChatClient({
   let consecutiveErrors = 0;
 
   let replayQueue = [];
+  let replayCursor = 0;
   let replayFetchedUntilMs = -Infinity;
   let replayEnded = false;
   let replayFetching = false;
@@ -96,17 +109,7 @@ export function createEmbedChatClient({
   const sliceTimerIds = new Set();
 
   function rememberId(id) {
-    if (!id) return true;
-    if (seenIds.has(id)) return false;
-    seenIds.add(id);
-    if (seenIds.size > MAX_SEEN_IDS) {
-      let removed = 0;
-      for (const k of seenIds) {
-        seenIds.delete(k);
-        if (++removed >= 800) break;
-      }
-    }
-    return true;
+    return seenIds.remember(id);
   }
 
   function normalizeWebClientVersion(ver) {
@@ -216,16 +219,20 @@ export function createEmbedChatClient({
 
   function buildWebContext() {
     ensureClientConfig();
+    if (cachedWebContext && cachedWebContext.client.clientVersion === clientVersion) {
+      return cachedWebContext;
+    }
     const client = {
       clientName: 'WEB',
       clientVersion,
-      hl: hl || document.documentElement.lang || navigator.language || 'ja',
+      hl: hl || document.documentElement?.lang || navigator.language || 'ja',
       gl: gl || 'JP',
     };
     if (visitorData) {
       client.visitorData = visitorData;
     }
-    return { client };
+    cachedWebContext = { client };
+    return cachedWebContext;
   }
 
   function youtubeRequest(path, { method = 'GET', body = null, headers = {}, signal = null } = {}) {
@@ -428,6 +435,7 @@ export function createEmbedChatClient({
     consecutiveErrors = 0;
     seenIds.clear();
     replayQueue = [];
+    replayCursor = 0;
     replayFetchedUntilMs = -Infinity;
     replayEnded = false;
     replayEmptyStreak = 0;
@@ -762,6 +770,7 @@ export function createEmbedChatClient({
       ) {
         seenIds.clear();
         replayQueue = [];
+        replayCursor = 0;
         replayFetchedUntilMs = -Infinity;
         replayEnded = false;
         replayEmptyStreak = 0;
@@ -774,7 +783,11 @@ export function createEmbedChatClient({
       }
 
       replayFetchedUntilMs = maxOffsetInChunk;
-      if (replayQueue.length > 1) {
+      if (replayQueue.length - replayCursor > 1) {
+        if (replayCursor > 0) {
+          replayQueue = replayQueue.slice(replayCursor);
+          replayCursor = 0;
+        }
         replayQueue.sort((a, b) => a.offsetMs - b.offsetMs);
       }
 
@@ -814,13 +827,12 @@ export function createEmbedChatClient({
     }
     lastReplayVideoMs = nowMs;
 
-    // Drop stale items behind current playback & collect due items
+    // Drop stale items behind current playback & collect due items using O(1) cursor advance
     const due = [];
-    let keepIdx = 0;
-    while (keepIdx < replayQueue.length) {
-      const entry = replayQueue[keepIdx];
+    while (replayCursor < replayQueue.length) {
+      const entry = replayQueue[replayCursor];
       if (entry.offsetMs < nowMs - 2500) {
-        keepIdx++;
+        replayCursor++;
         continue;
       }
       if (entry.offsetMs <= nowMs + 320) {
@@ -828,13 +840,17 @@ export function createEmbedChatClient({
           delayMs: clamp(Math.round(entry.offsetMs - nowMs), 0, MAX_WAAPI_DELAY_MS),
         });
         due.push(msg);
-        keepIdx++;
+        replayCursor++;
       } else {
         break;
       }
     }
-    if (keepIdx > 0) {
-      replayQueue.splice(0, keepIdx);
+    if (replayCursor >= replayQueue.length) {
+      replayQueue = [];
+      replayCursor = 0;
+    } else if (replayCursor > 256) {
+      replayQueue = replayQueue.slice(replayCursor);
+      replayCursor = 0;
     }
 
     if (due.length > 0) {
@@ -842,12 +858,13 @@ export function createEmbedChatClient({
     }
 
     // Prefetch next replay chunk when buffer runs low
+    const remainingCount = replayQueue.length - replayCursor;
     const needsMore =
       !replayEnded &&
       !replayFetching &&
       !pollTimerId &&
       nextContinuation &&
-      replayQueue.length < 30 &&
+      remainingCount < 30 &&
       replayFetchedUntilMs < nowMs + 18000;
 
     if (needsMore) {
@@ -879,6 +896,7 @@ export function createEmbedChatClient({
     if (doInitialSeek) {
       seenIds.clear();
       replayQueue = [];
+      replayCursor = 0;
       replayFetchedUntilMs = -Infinity;
       replayEnded = false;
       replayEmptyStreak = 0;
@@ -894,6 +912,7 @@ export function createEmbedChatClient({
     clearTimersAndAbort();
     seenIds.clear();
     replayQueue = [];
+    replayCursor = 0;
     replayFetchedUntilMs = -Infinity;
     replayEnded = false;
     replayEmptyStreak = 0;
@@ -1058,6 +1077,7 @@ export function createEmbedChatClient({
       clearSliceTimers();
       if (mode === 'replay') {
         replayQueue = [];
+        replayCursor = 0;
         replayFetchedUntilMs = -Infinity;
       }
       return;

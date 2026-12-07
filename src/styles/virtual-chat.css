@@ -106,16 +106,22 @@ html[dark] #ytvc-root {
   width: 100%;
 }
 
-/* Individual Chat Row (normal flow + layout/style isolation, exact height on append) */
+/* Individual Chat Row (normal flow + strict layout/style/paint isolation, exact height on append) */
 .ytvc-row {
   padding: var(--ytvc-row-py) var(--ytvc-row-px);
   box-sizing: border-box;
-  contain: layout style;
+  contain: layout style paint;
   word-wrap: break-word;
   overflow-wrap: anywhere;
 }
 .ytvc-row:hover {
   background: var(--ytvc-hover);
+}
+.ytvc-avatar[hidden],
+.ytvc-time[hidden],
+.ytvc-author[hidden],
+.ytvc-badges:empty {
+  display: none !important;
 }
 
 /* Normal text message layout */

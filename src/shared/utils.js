@@ -6,6 +6,87 @@ export function clamp(val, min, max) {
   return Math.min(max, Math.max(min, val));
 }
 
+/**
+ * Two-generation Map cache: O(1) read-only hit path (zero delete+set LRU churn)
+ * and O(1) bulk rotation when full, trading extra memory for minimal CPU overhead.
+ */
+export function createGenerationalMap(maxEntries) {
+  let curr = new Map();
+  let prev = new Map();
+
+  return {
+    get(key) {
+      let val = curr.get(key);
+      if (val !== undefined || curr.has(key)) return val;
+      if (prev.size > 0) {
+        val = prev.get(key);
+        if (val !== undefined || prev.has(key)) {
+          if (curr.size >= maxEntries) {
+            prev = curr;
+            curr = new Map();
+          }
+          curr.set(key, val);
+          return val;
+        }
+      }
+      return undefined;
+    },
+    set(key, val) {
+      if (curr.size >= maxEntries && !curr.has(key)) {
+        prev = curr;
+        curr = new Map();
+      }
+      curr.set(key, val);
+    },
+    clear() {
+      curr.clear();
+      prev.clear();
+    },
+    get size() {
+      return curr.size + prev.size;
+    },
+  };
+}
+
+/**
+ * Two-generation Set cache for high-frequency deduplication without O(K) eviction loops.
+ */
+export function createGenerationalSet(maxEntries) {
+  let curr = new Set();
+  let prev = new Set();
+
+  return {
+    has(key) {
+      return curr.has(key) || prev.has(key);
+    },
+    add(key) {
+      if (curr.has(key)) return;
+      if (curr.size >= maxEntries) {
+        prev = curr;
+        curr = new Set();
+      }
+      curr.add(key);
+    },
+    remember(key) {
+      if (!key) return true;
+      if (curr.has(key) || prev.has(key)) return false;
+      if (curr.size >= maxEntries) {
+        prev = curr;
+        curr = new Set();
+      }
+      curr.add(key);
+      return true;
+    },
+    clear() {
+      curr.clear();
+      prev.clear();
+    },
+    get size() {
+      return curr.size + prev.size;
+    },
+  };
+}
+
 export function isHolodexOriginUrl(raw) {
   if (!raw || typeof raw !== 'string') return false;
   try {
@@ -46,8 +127,21 @@ export function isEmbeddedInHolodex() {
 }
 
 export function normalizeRuns(runs) {
+  const len = runs.length;
+  if (len === 0) return [];
+  // Fast path: majority of chat messages are a single plain-text run
+  if (len === 1) {
+    const first = runs[0];
+    if (!first) return [];
+    if (first.t === 'text') {
+      const trimmed = first.v ? first.v.trim() : '';
+      return trimmed ? [{ t: 'text', v: trimmed }] : [];
+    }
+    return [first];
+  }
+
   const merged = [];
-  for (let i = 0; i < runs.length; i++) {
+  for (let i = 0; i < len; i++) {
     const r = runs[i];
     if (!r) continue;
     if (r.t === 'text') {
@@ -63,11 +157,11 @@ export function normalizeRuns(runs) {
   }
 
   if (merged.length > 0 && merged[0].t === 'text') {
-    merged[0].v = merged[0].v.replace(/^\s+/, '');
+    merged[0].v = merged[0].v.trimStart();
     if (!merged[0].v) merged.shift();
   }
   if (merged.length > 0 && merged[merged.length - 1].t === 'text') {
-    merged[merged.length - 1].v = merged[merged.length - 1].v.replace(/\s+$/, '');
+    merged[merged.length - 1].v = merged[merged.length - 1].v.trimEnd();
     if (!merged[merged.length - 1].v) merged.pop();
   }
 

@@ -3,23 +3,41 @@
 // ---------------------------------------------------------------------------
 
 import { DEFAULT_ACCENT_MEMBERSHIP, DEFAULT_ACCENT_SUPERCHAT } from '../shared/constants.js';
-import { hasVisibleRuns, normalizeHttpsUrl, normalizeRuns } from '../shared/utils.js';
+import {
+  createGenerationalMap,
+  hasVisibleRuns,
+  normalizeHttpsUrl,
+  normalizeRuns,
+} from '../shared/utils.js';
+
+const NEWLINE_RE = /\r?\n+/g;
+const CUSTOM_EMOJI_HOST_RE = /yt3\.(ggpht|googleusercontent)\.com/i;
+const argbColorCache = createGenerationalMap(512);
+const emojiRunCache = createGenerationalMap(4000);
 
 export function argbIntToCssColor(val) {
   if (typeof val !== 'number' || !Number.isFinite(val)) return '';
   const n = val >>> 0;
+  const cached = argbColorCache.get(n);
+  if (cached !== undefined) return cached;
   const r = (n >>> 16) & 0xff;
   const g = (n >>> 8) & 0xff;
   const b = n & 0xff;
-  return `rgb(${r}, ${g}, ${b})`;
+  const css = `rgb(${r}, ${g}, ${b})`;
+  argbColorCache.set(n, css);
+  return css;
 }
 
 export function extractPlainTextFromInnerTube(obj) {
   if (!obj || typeof obj !== 'object') return '';
   if (typeof obj.simpleText === 'string') return obj.simpleText.trim();
   if (Array.isArray(obj.runs)) {
+    const len = obj.runs.length;
+    if (len === 1 && typeof obj.runs[0]?.text === 'string') {
+      return obj.runs[0].text.trim();
+    }
     let out = '';
-    for (let i = 0; i < obj.runs.length; i++) {
+    for (let i = 0; i < len; i++) {
       const r = obj.runs[i];
       if (typeof r?.text === 'string') {
         out += r.text;
@@ -32,40 +50,65 @@ export function extractPlainTextFromInnerTube(obj) {
   return '';
 }
 
+function parseEmojiRun(emoji) {
+  const thumbs = emoji.image?.thumbnails;
+  const rawUrl =
+    Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1]?.url || '' : '';
+  if (rawUrl) {
+    const cached = emojiRunCache.get(rawUrl);
+    if (cached !== undefined) return cached;
+    const src = normalizeHttpsUrl(rawUrl);
+    if (src) {
+      const alt =
+        emoji.shortcuts?.[0] ||
+        emoji.image?.accessibility?.accessibilityData?.label ||
+        emoji.emojiId ||
+        '';
+      const isCustom = Boolean(emoji.isCustomEmoji) || CUSTOM_EMOJI_HOST_RE.test(src);
+      const run = Object.freeze({ t: 'emoji', src, alt, isCustom });
+      emojiRunCache.set(rawUrl, run);
+      return run;
+    }
+  }
+  if (emoji.emojiId) {
+    return { t: 'text', v: emoji.emojiId };
+  }
+  return null;
+}
+
 export function extractRunsFromInnerTube(obj) {
   if (!obj || typeof obj !== 'object') return [];
-  const rawRuns = [];
   if (typeof obj.simpleText === 'string') {
-    if (obj.simpleText) {
-      rawRuns.push({ t: 'text', v: obj.simpleText });
-    }
-    return normalizeRuns(rawRuns);
+    const trimmed = obj.simpleText.trim();
+    return trimmed ? [{ t: 'text', v: trimmed }] : [];
   }
-  if (!Array.isArray(obj.runs)) return [];
+  const srcRuns = obj.runs;
+  if (!Array.isArray(srcRuns) || srcRuns.length === 0) return [];
 
-  for (let i = 0; i < obj.runs.length; i++) {
-    const r = obj.runs[i];
+  // Ultra-fast path for single plain-text message (majority of YouTube live chat)
+  if (srcRuns.length === 1) {
+    const single = srcRuns[0];
+    if (single && typeof single.text === 'string') {
+      const raw = single.text;
+      const cleaned =
+        raw.indexOf('\n') !== -1 || raw.indexOf('\r') !== -1 ? raw.replace(NEWLINE_RE, ' ') : raw;
+      const trimmed = cleaned.trim();
+      return trimmed ? [{ t: 'text', v: trimmed }] : [];
+    }
+  }
+
+  const rawRuns = [];
+  for (let i = 0; i < srcRuns.length; i++) {
+    const r = srcRuns[i];
     if (!r || typeof r !== 'object') continue;
     if (typeof r.text === 'string') {
-      const cleaned = r.text.replace(/\r?\n+/g, ' ');
+      const raw = r.text;
+      const cleaned =
+        raw.indexOf('\n') !== -1 || raw.indexOf('\r') !== -1 ? raw.replace(NEWLINE_RE, ' ') : raw;
       if (cleaned) rawRuns.push({ t: 'text', v: cleaned });
     } else if (r.emoji) {
-      const thumbs = r.emoji.image?.thumbnails;
-      const bestThumb =
-        Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1] : null;
-      const src = normalizeHttpsUrl(bestThumb?.url || '');
-      const alt =
-        r.emoji.shortcuts?.[0] ||
-        r.emoji.image?.accessibility?.accessibilityData?.label ||
-        r.emoji.emojiId ||
-        '';
-      if (src) {
-        const isCustom =
-          Boolean(r.emoji.isCustomEmoji) || /yt3\.(ggpht|googleusercontent)\.com/i.test(src);
-        rawRuns.push({ t: 'emoji', src, alt, isCustom });
-      } else if (r.emoji.emojiId) {
-        rawRuns.push({ t: 'text', v: r.emoji.emojiId });
-      }
+      const parsedEmoji = parseEmojiRun(r.emoji);
+      if (parsedEmoji) rawRuns.push(parsedEmoji);
     }
   }
   return normalizeRuns(rawRuns);

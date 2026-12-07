@@ -8,15 +8,29 @@ import {
   extractRunsFromInnerTube,
 } from '../embed/innertube-parser.js';
 import { DEFAULT_ACCENT_MEMBERSHIP, DEFAULT_ACCENT_SUPERCHAT } from '../shared/constants.js';
-import { hasVisibleRuns, normalizeHttpsUrl } from '../shared/utils.js';
+import { createGenerationalMap, hasVisibleRuns, normalizeHttpsUrl } from '../shared/utils.js';
+
+const AVATAR_SIZE_RE = /=s\d+-c-k-c0x00ffffff-no-rj/i;
+const EMPTY_BADGES = Object.freeze([]);
+const EMPTY_BADGE_RESULT = Object.freeze({ badges: EMPTY_BADGES, authorType: '' });
+const avatarUrlCache = createGenerationalMap(20000);
+const badgeImgCache = createGenerationalMap(4000);
+const minuteTextCache = createGenerationalMap(256);
 
 /**
  * Downscales YouTube avatar URLs to 32px so Virtual Chat downloads minimal bytes.
+ * Memoized in a large generational cache to avoid repeated regex work per repeat chatter.
  */
 export function optimizeAvatarUrl(url) {
+  if (!url || typeof url !== 'string') return '';
+  const cached = avatarUrlCache.get(url);
+  if (cached !== undefined) return cached;
   const normalized = normalizeHttpsUrl(url);
-  if (!normalized) return '';
-  return normalized.replace(/=s\d+-c-k-c0x00ffffff-no-rj/i, '=s32-c-k-c0x00ffffff-no-rj');
+  const optimized = normalized
+    ? normalized.replace(AVATAR_SIZE_RE, '=s32-c-k-c0x00ffffff-no-rj')
+    : '';
+  avatarUrlCache.set(url, optimized);
+  return optimized;
 }
 
 function extractAvatarUrl(authorPhoto) {
@@ -26,11 +40,12 @@ function extractAvatarUrl(authorPhoto) {
 }
 
 function extractAuthorBadges(authorBadges) {
+  if (!Array.isArray(authorBadges) || authorBadges.length === 0) {
+    return EMPTY_BADGE_RESULT;
+  }
+
   const badges = [];
   let authorType = '';
-  if (!Array.isArray(authorBadges)) {
-    return { badges, authorType };
-  }
 
   for (let i = 0; i < authorBadges.length; i++) {
     const b = authorBadges[i]?.liveChatAuthorBadgeRenderer;
@@ -49,14 +64,22 @@ function extractAuthorBadges(authorBadges) {
       badges.push({ type: 'icon', iconType: 'VERIFIED', label: label || 'Verified' });
     } else if (Array.isArray(customThumbs) && customThumbs.length > 0) {
       if (!authorType) authorType = 'member';
-      const src = normalizeHttpsUrl(customThumbs[0]?.url || '');
-      if (src) {
-        badges.push({ type: 'img', src, label });
+      const rawSrc = customThumbs[0]?.url || '';
+      if (rawSrc) {
+        let badgeObj = badgeImgCache.get(rawSrc);
+        if (badgeObj === undefined) {
+          const src = normalizeHttpsUrl(rawSrc);
+          badgeObj = src ? Object.freeze({ type: 'img', src, label }) : null;
+          badgeImgCache.set(rawSrc, badgeObj);
+        }
+        if (badgeObj) {
+          badges.push(badgeObj);
+        }
       }
     }
   }
 
-  return { badges, authorType };
+  return badges.length === 0 && !authorType ? EMPTY_BADGE_RESULT : { badges, authorType };
 }
 
 function formatTimestampText(renderer) {
@@ -64,11 +87,16 @@ function formatTimestampText(renderer) {
   if (direct) return direct;
   const usec = Number(renderer?.timestampUsec);
   if (Number.isFinite(usec) && usec > 0) {
+    const minuteBucket = Math.floor(usec / 60_000_000);
+    const cached = minuteTextCache.get(minuteBucket);
+    if (cached !== undefined) return cached;
     try {
-      const d = new Date(Math.floor(usec / 1000));
+      const d = new Date(minuteBucket * 60_000);
       const hh = String(d.getHours()).padStart(2, '0');
       const mm = String(d.getMinutes()).padStart(2, '0');
-      return `${hh}:${mm}`;
+      const formatted = `${hh}:${mm}`;
+      minuteTextCache.set(minuteBucket, formatted);
+      return formatted;
     } catch {
       return '';
     }

@@ -1,23 +1,21 @@
 // ---------------------------------------------------------------------------
-// Memory Caches (Width: 4000, Emoji: 100) & Plain-Text DOM Pool (120)
+// Memory Caches (Multi-Font Width: 8x30000, Emoji: 1000) & DOM Node Pools
 // ---------------------------------------------------------------------------
+// Trades extra RAM for zero-churn O(1) read-only generational caches and full
+// DOM node recycling across both plain-text and emoji/rich danmaku comments.
 
-import { MAX_EMOJI_CACHE, MAX_TEXT_NODE_POOL, MAX_WIDTH_CACHE } from '../shared/constants.js';
+import {
+  MAX_EMOJI_CACHE,
+  MAX_EMOJI_IMG_POOL,
+  MAX_RICH_NODE_POOL,
+  MAX_SPAN_NODE_POOL,
+  MAX_TEXT_NODE_POOL,
+  MAX_WIDTH_CACHE,
+} from '../shared/constants.js';
+import { createGenerationalMap } from '../shared/utils.js';
 
-function touchLru(map, key, val) {
-  map.delete(key);
-  map.set(key, val);
-}
-
-function setLru(map, key, val, maxSize) {
-  if (map.has(key)) {
-    map.delete(key);
-  } else if (map.size >= maxSize) {
-    const oldestKey = map.keys().next().value;
-    map.delete(oldestKey);
-  }
-  map.set(key, val);
-}
+const MAX_FONT_BUCKETS = 8;
+const MAX_TEXT_FRAGMENT_CACHE = 15000;
 
 export function makeWidthCacheKey(msg) {
   const runs = Array.isArray(msg.runs) ? msg.runs : [];
@@ -43,10 +41,15 @@ export function makeWidthCacheKey(msg) {
 }
 
 export function createMetricsCache() {
-  const widthCache = new Map(); // comment key -> measured px width (max 4000)
-  const emojiCache = new Map(); // emoji URL -> { img, status, width, height, aspectRatio } (max 100)
-  const textNodePool = []; // recycled <div class="ytfc-comment ytfc-text-only"> (max 120)
-  let widthCacheFontKey = '';
+  // Multi-font width caches: switching Normal <-> Theater <-> Fullscreen never discards cached widths
+  const fontBuckets = new Map(); // fontKey -> { widthCache, textCache }
+  const emojiCache = createGenerationalMap(MAX_EMOJI_CACHE);
+  const textNodePool = []; // recycled <div class="ytfc-comment ytfc-text-only">
+  const richNodePool = []; // recycled <div class="ytfc-comment ...">
+  const spanNodePool = []; // recycled <span class="ytfc-...">
+  const emojiImgPool = []; // recycled <img class="ytfc-emoji ...">
+  let activeFontKey = '';
+  let activeBucket = null;
 
   const measureCanvas =
     typeof OffscreenCanvas === 'function'
@@ -54,6 +57,27 @@ export function createMetricsCache() {
       : Object.assign(document.createElement('canvas'), { width: 1, height: 1 });
   const measureCtx = measureCanvas.getContext('2d');
   let lastMeasureFont = '';
+
+  function getFontBucket(fontKey) {
+    if (fontKey === activeFontKey && activeBucket) {
+      return activeBucket;
+    }
+    let bucket = fontBuckets.get(fontKey);
+    if (!bucket) {
+      if (fontBuckets.size >= MAX_FONT_BUCKETS) {
+        const oldestKey = fontBuckets.keys().next().value;
+        fontBuckets.delete(oldestKey);
+      }
+      bucket = {
+        widthCache: createGenerationalMap(MAX_WIDTH_CACHE),
+        textCache: createGenerationalMap(MAX_TEXT_FRAGMENT_CACHE),
+      };
+      fontBuckets.set(fontKey, bucket);
+    }
+    activeFontKey = fontKey;
+    activeBucket = bucket;
+    return bucket;
+  }
 
   function setMeasureFont(fontStr) {
     if (lastMeasureFont !== fontStr) {
@@ -63,18 +87,13 @@ export function createMetricsCache() {
   }
 
   function syncWidthCacheFont(fontPx, fontFamily) {
-    const nextFontKey = `${fontPx}|${fontFamily}`;
-    if (nextFontKey !== widthCacheFontKey) {
-      widthCacheFontKey = nextFontKey;
-      widthCache.clear();
-    }
+    getFontBucket(`${fontPx}|${fontFamily}`);
   }
 
   function getEmojiEntry(url) {
     if (!url) return null;
     const existing = emojiCache.get(url);
-    if (existing) {
-      touchLru(emojiCache, url, existing);
+    if (existing !== undefined) {
       return existing;
     }
 
@@ -98,16 +117,25 @@ export function createMetricsCache() {
       entry.status = 'error';
     };
 
-    setLru(emojiCache, url, entry, MAX_EMOJI_CACHE);
+    emojiCache.set(url, entry);
     img.src = url;
     return entry;
   }
 
+  function measureTextCached(bucket, fontStr, text) {
+    const cached = bucket.textCache.get(text);
+    if (cached !== undefined) return cached;
+    setMeasureFont(fontStr);
+    const w = measureCtx.measureText(text).width;
+    bucket.textCache.set(text, w);
+    return w;
+  }
+
   function estimateCommentWidth(msg, fontPx, fontFamily) {
+    const bucket = getFontBucket(`${fontPx}|${fontFamily}`);
     const key = makeWidthCacheKey(msg);
-    const cached = widthCache.get(key);
+    const cached = bucket.widthCache.get(key);
     if (cached !== undefined) {
-      touchLru(widthCache, key, cached);
       return cached;
     }
 
@@ -147,11 +175,10 @@ export function createMetricsCache() {
 
     // Text & inline emoji runs
     if (Array.isArray(msg.runs) && msg.runs.length > 0) {
-      setMeasureFont(fontStr);
       for (let i = 0; i < msg.runs.length; i++) {
         const run = msg.runs[i];
         if (run.t === 'text' && run.v) {
-          totalW += measureCtx.measureText(run.v).width;
+          totalW += measureTextCached(bucket, fontStr, run.v);
           itemCount++;
         } else if (run.t === 'emoji' && run.src) {
           const entry = getEmojiEntry(run.src);
@@ -172,7 +199,7 @@ export function createMetricsCache() {
     const estimated = Math.max(Math.ceil(totalW + extra), fontPx);
 
     if (allImagesReady) {
-      setLru(widthCache, key, estimated, MAX_WIDTH_CACHE);
+      bucket.widthCache.set(key, estimated);
     }
     return estimated;
   }
@@ -197,11 +224,79 @@ export function createMetricsCache() {
     }
   }
 
+  function acquireRichNode(className) {
+    const node = richNodePool.pop() || document.createElement('div');
+    if (node.className !== className) {
+      node.className = className;
+    }
+    return node;
+  }
+
+  function acquireSpanNode(className, text) {
+    let span = spanNodePool.pop();
+    if (!span) {
+      span = document.createElement('span');
+      span.appendChild(document.createTextNode(text));
+    } else if (span.firstChild && span.firstChild.nodeType === Node.TEXT_NODE) {
+      span.firstChild.data = text;
+    } else {
+      span.textContent = text;
+    }
+    if (span.className !== className) {
+      span.className = className;
+    }
+    return span;
+  }
+
+  function acquireEmojiImgNode(className, src, alt, width, height) {
+    let img = emojiImgPool.pop();
+    if (!img) {
+      img = document.createElement('img');
+      img.decoding = 'async';
+    }
+    if (img.className !== className) img.className = className;
+    if (img.src !== src) img.src = src;
+    img.alt = alt || '';
+    img.width = width;
+    img.height = height;
+    return img;
+  }
+
+  function releaseRichCommentNode(node) {
+    if (!node) return;
+    let child = node.lastChild;
+    while (child) {
+      const prev = child.previousSibling;
+      node.removeChild(child);
+      if (child.tagName === 'SPAN' && spanNodePool.length < MAX_SPAN_NODE_POOL) {
+        if (child.firstChild && child.firstChild.nodeType === Node.TEXT_NODE) {
+          child.firstChild.data = '';
+        } else {
+          child.textContent = '';
+        }
+        spanNodePool.push(child);
+      } else if (child.tagName === 'IMG' && emojiImgPool.length < MAX_EMOJI_IMG_POOL) {
+        emojiImgPool.push(child);
+      }
+      child = prev;
+    }
+    if (node.style && node.style.length > 0) {
+      node.style.removeProperty('--ytfc-accent');
+    }
+    if (richNodePool.length < MAX_RICH_NODE_POOL) {
+      richNodePool.push(node);
+    }
+  }
+
   return {
     syncWidthCacheFont,
     getEmojiEntry,
     estimateCommentWidth,
     acquirePlainTextNode,
     releasePlainTextNode,
+    acquireRichNode,
+    acquireSpanNode,
+    acquireEmojiImgNode,
+    releaseRichCommentNode,
   };
 }

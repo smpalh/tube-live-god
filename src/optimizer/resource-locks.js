@@ -237,17 +237,23 @@ export function installResourceLocksUnholder(targetWin, { enabled = true } = {})
     }
   };
 
-  const onPageHideOrFreeze = () => {
+  const onPageHide = () => {
+    clearHideTimer();
+    // Respect recent-transaction grace on pagehide so in-flight progress saves finish cleanly
+    releaseIdleDatabases(false);
+  };
+
+  const onFreeze = () => {
     clearHideTimer();
     releaseIdleDatabases(true);
   };
 
   if (targetWin.document && typeof targetWin.document.addEventListener === 'function') {
     targetWin.document.addEventListener('visibilitychange', onVisibilityChange, { passive: true });
-    targetWin.document.addEventListener('freeze', onPageHideOrFreeze, { passive: true });
+    targetWin.document.addEventListener('freeze', onFreeze, { passive: true });
   }
   if (typeof targetWin.addEventListener === 'function') {
-    targetWin.addEventListener('pagehide', onPageHideOrFreeze, { passive: true });
+    targetWin.addEventListener('pagehide', onPageHide, { passive: true });
   }
 
   const controller = {
@@ -270,10 +276,10 @@ export function installResourceLocksUnholder(targetWin, { enabled = true } = {})
       clearHideTimer();
       if (targetWin.document && typeof targetWin.document.removeEventListener === 'function') {
         targetWin.document.removeEventListener('visibilitychange', onVisibilityChange);
-        targetWin.document.removeEventListener('freeze', onPageHideOrFreeze);
+        targetWin.document.removeEventListener('freeze', onFreeze);
       }
       if (typeof targetWin.removeEventListener === 'function') {
-        targetWin.removeEventListener('pagehide', onPageHideOrFreeze);
+        targetWin.removeEventListener('pagehide', onPageHide);
       }
       if (locksObj && origLocksRequest) {
         try {

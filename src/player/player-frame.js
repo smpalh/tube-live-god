@@ -12,7 +12,7 @@ import {
   sanitizeSettings,
   saveSettings,
 } from '../shared/settings.js';
-import { extractVideoIdFromUrl } from '../shared/utils.js';
+import { createGenerationalSet, extractVideoIdFromUrl } from '../shared/utils.js';
 import { injectStyles } from '../styles/inject.js';
 import { createDanmakuEngine } from './danmaku-engine.js';
 import { createMetricsCache } from './metrics-cache.js';
@@ -40,11 +40,13 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
 
   let playerWidth = 0;
   let playerHeight = 0;
+  let chatFrameEl = null;
   let chatFrameWindow = null;
+  let chatFrameIsReplay = null;
   let lastSentChatActive = null;
   let lastPlaybackSyncPerf = 0;
   let overlayStyleCache = null;
-  const seenFlowMsgIds = new Set();
+  const seenFlowMsgIds = createGenerationalSet(10000);
 
   function filterUniqueFlowMessages(batch) {
     if (!Array.isArray(batch) || batch.length === 0) return [];
@@ -52,17 +54,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     for (let i = 0; i < batch.length; i++) {
       const msg = batch[i];
       if (!msg) continue;
-      if (msg.id) {
-        if (seenFlowMsgIds.has(msg.id)) continue;
-        seenFlowMsgIds.add(msg.id);
-        if (seenFlowMsgIds.size > 3000) {
-          let removed = 0;
-          for (const key of seenFlowMsgIds) {
-            seenFlowMsgIds.delete(key);
-            if (++removed >= 1000) break;
-          }
-        }
-      }
+      if (msg.id && !seenFlowMsgIds.remember(msg.id)) continue;
       out.push(msg);
     }
     return out;
@@ -327,11 +319,25 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
   }
 
   function resolveChatFrameWindow() {
+    // Fast path: reuse cached connected chat iframe without querying the full DOM
+    if (chatFrameEl && chatFrameEl.isConnected && isLiveChatIframeActive(chatFrameEl)) {
+      const cw = chatFrameEl.contentWindow;
+      if (cw && !cw.closed) {
+        if (chatFrameWindow !== cw) {
+          chatFrameWindow = cw;
+          lastSentChatActive = null;
+        }
+        return cw;
+      }
+    }
+
     let domWin = null;
+    let domEl = null;
     try {
       const iframes = document.querySelectorAll('iframe#chatframe');
       for (let i = 0; i < iframes.length; i++) {
         if (isLiveChatIframeActive(iframes[i]) && iframes[i].contentWindow) {
+          domEl = iframes[i];
           domWin = iframes[i].contentWindow;
           break;
         }
@@ -340,6 +346,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
         for (let i = 0; i < iframes.length; i++) {
           const cw = iframes[i].contentWindow;
           if (cw && !cw.closed) {
+            domEl = iframes[i];
             domWin = cw;
             break;
           }
@@ -347,14 +354,17 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       }
     } catch {
       domWin = null;
+      domEl = null;
     }
     if (domWin) {
+      chatFrameEl = domEl;
       if (chatFrameWindow !== domWin) {
         chatFrameWindow = domWin;
         lastSentChatActive = null;
       }
       return domWin;
     }
+    chatFrameEl = null;
     try {
       if (chatFrameWindow && !chatFrameWindow.closed) {
         return chatFrameWindow;
@@ -363,6 +373,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       // Ignore cross-frame error on detached window
     }
     chatFrameWindow = null;
+    chatFrameIsReplay = null;
     lastSentChatActive = null;
     return null;
   }
@@ -381,6 +392,8 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
 
   function postPlaybackSync(force = false) {
     if (isEmbed || !videoEl) return;
+    // Live (non-replay) chats do not run a video-offset scheduler, so skip periodic timeupdate IPC
+    if (!force && chatFrameIsReplay === false) return;
     const now = performance.now();
     if (!force && now - lastPlaybackSyncPerf < 1500) return;
     const currentTimeMs = Math.round((Number(videoEl.currentTime) || 0) * 1000);
@@ -598,7 +611,9 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     overlayStyleCache = null;
     playerWidth = 0;
     playerHeight = 0;
+    chatFrameEl = null;
     chatFrameWindow = null;
+    chatFrameIsReplay = null;
     lastSentChatActive = null;
   }
 
@@ -755,6 +770,9 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       }
 
       if (data.type === 'CHAT_FRAME_READY') {
+        if (typeof data.isReplay === 'boolean') {
+          chatFrameIsReplay = data.isReplay;
+        }
         watchChatMonitor?.notifyChatFrameReady();
         ensurePlayerAttached();
         syncChatFrameState(true);

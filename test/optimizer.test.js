@@ -10,7 +10,9 @@ import { createChatHistoryModel, createVirtualChatController } from '../src/chat
 import { installCpuTamer } from '../src/optimizer/cpu-tamer.js';
 import { installRenderLiteOptimizer } from '../src/optimizer/engine-tamer.js';
 import { installResourceLocksUnholder } from '../src/optimizer/resource-locks.js';
+import { createMetricsCache } from '../src/player/metrics-cache.js';
 import { sanitizeSettings } from '../src/shared/settings.js';
+import { createGenerationalMap, createGenerationalSet } from '../src/shared/utils.js';
 
 describe('optimizer settings', () => {
   it('defaults all lightweighting modules to enabled and time hidden in chat design', () => {
@@ -1003,10 +1005,26 @@ describe('virtual chat auto-scroll stability', () => {
     expect(viewport.scrollTop).toBe(pausedScrollTop);
 
     // Clicking "↓ 新着メッセージ" resumes auto-scroll and trims excess back down to 20
+    // (5 previously pooled rows were already reused during the 10-message burst; 10 newly trimmed rows enter pool)
     env.getScrollBtn().dispatchEvent('click');
     await env.waitFrame();
     expect(list.children).toHaveLength(20);
     expect(viewport.scrollTop).toBe(20 * 32 - 200);
+    expect(vc.getStats().pooledRows).toBe(10);
+
+    // Subsequent plain-text normal messages must reuse pooled DOM rows with ZERO createElement calls
+    const createElementSpy = vi.spyOn(env.doc, 'createElement');
+    vc.handleInterceptedPayload({
+      source: 'get_live_chat',
+      isInitial: false,
+      adds: makeBatch(100, 4),
+      replayAdds: [],
+    });
+    await env.waitFrame();
+    expect(list.children).toHaveLength(24);
+    expect(createElementSpy).not.toHaveBeenCalled();
+    expect(vc.getStats().pooledRows).toBe(6);
+    createElementSpy.mockRestore();
 
     vc.destroy();
   });
@@ -1069,6 +1087,66 @@ describe('CPU Tamer', () => {
     frame.cb(now);
     expect(calls).toEqual(['a', 'b']);
     expect(ctrl.getStats().flushes).toBe(1);
+
+    ctrl.uninstall();
+  });
+
+  it('never delays background one-shot timers (e.g. watchtime saves) and flushes imminent saves on pagehide', () => {
+    let now = 5000;
+    const nativeTimeouts = new Map();
+    const winListeners = new Map();
+    let nextNativeId = 1;
+
+    const mockWin = {
+      performance: { now: () => now },
+      document: {
+        hidden: true,
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      addEventListener(ev, fn) {
+        winListeners.set(ev, fn);
+      },
+      removeEventListener(ev) {
+        winListeners.delete(ev);
+      },
+      setTimeout(fn, delay) {
+        const id = nextNativeId++;
+        nativeTimeouts.set(id, { fn, dueAt: now + (delay || 0), delay: delay || 0 });
+        return id;
+      },
+      clearTimeout(id) {
+        nativeTimeouts.delete(id);
+      },
+      setInterval: vi.fn(),
+      clearInterval: vi.fn(),
+      requestAnimationFrame: vi.fn(),
+      cancelAnimationFrame: vi.fn(),
+    };
+
+    const ctrl = installCpuTamer(mockWin, { enabled: true });
+    const saved = [];
+
+    // 1. 0ms timer in hidden tab bypasses directly to native setTimeout(0)
+    mockWin.setTimeout(() => saved.push('zero'), 0);
+    expect(Array.from(nativeTimeouts.values()).some((t) => t.delay === 0)).toBe(true);
+    for (const [id, t] of Array.from(nativeTimeouts.entries())) {
+      if (t.dueAt <= now) {
+        nativeTimeouts.delete(id);
+        t.fn();
+      }
+    }
+    expect(saved).toEqual(['zero']);
+
+    // 2. Normal one-shot save timer (e.g. 80ms) is NOT extended to 500ms while hidden
+    mockWin.setTimeout(() => saved.push('watchtime-80'), 80);
+    const wakeEntries = Array.from(nativeTimeouts.values());
+    expect(wakeEntries).toHaveLength(1);
+    expect(wakeEntries[0].delay).toBe(80);
+
+    // 3. pagehide immediately flushes imminent one-shot saves instead of dropping them
+    winListeners.get('pagehide')?.();
+    expect(saved).toEqual(['zero', 'watchtime-80']);
 
     ctrl.uninstall();
   });
@@ -1182,19 +1260,75 @@ describe('Render Lite Optimizer', () => {
     expect(origDraw).not.toHaveBeenCalled();
     expect(ctrl.getStats().skippedCanvasDraws).toBe(1);
 
+    const normalClosest = vi.fn(() => null);
     const normalCtx = new MockCtx2D();
     normalCtx.canvas = {
       classList: { contains: () => false },
-      closest: () => null,
+      closest: normalClosest,
     };
     normalCtx.drawImage('img', 0, 0);
-    expect(origDraw).toHaveBeenCalledTimes(1);
+    normalCtx.drawImage('img', 10, 10);
+    expect(origDraw).toHaveBeenCalledTimes(2);
+    // WeakMap caches canvas lookup so closest() only traverses DOM once per canvas
+    expect(normalClosest).toHaveBeenCalledTimes(1);
 
     ctrl.setEnabled(false);
     expect(classes.has('ytfc-render-lite')).toBe(false);
     cinematicsCtx.drawImage('video', 0, 0);
-    expect(origDraw).toHaveBeenCalledTimes(2);
+    expect(origDraw).toHaveBeenCalledTimes(3);
 
     ctrl.uninstall();
+  });
+});
+
+describe('memory-for-CPU caches and pools', () => {
+  it('rotates generational Map/Set in O(1) while promoting hot keys', () => {
+    const gMap = createGenerationalMap(2);
+    gMap.set('a', 1);
+    gMap.set('b', 2);
+    // Triggers rotation: prev={a,b}, curr={c}
+    gMap.set('c', 3);
+    // Reading 'a' promotes it to curr
+    expect(gMap.get('a')).toBe(1);
+    // Next rotation drops old prev ('b'), keeps promoted 'a' and 'c'
+    gMap.set('d', 4);
+    gMap.set('e', 5);
+    expect(gMap.get('b')).toBeUndefined();
+    expect(gMap.get('d')).toBe(4);
+    expect(gMap.get('e')).toBe(5);
+
+    const gSet = createGenerationalSet(2);
+    expect(gSet.remember('x')).toBe(true);
+    expect(gSet.remember('x')).toBe(false);
+    expect(gSet.remember('y')).toBe(true);
+    expect(gSet.remember('z')).toBe(true);
+    expect(gSet.has('x')).toBe(true);
+  });
+
+  it('retains multi-font width caches across player size switches', () => {
+    const measureTextSpy = vi.fn((text) => ({ width: text.length * 10 }));
+    const origOffscreen = globalThis.OffscreenCanvas;
+    globalThis.OffscreenCanvas = class {
+      getContext() {
+        return { font: '', measureText: measureTextSpy };
+      }
+    };
+
+    try {
+      const cache = createMetricsCache();
+      const msg = { kind: 'normal', runs: [{ t: 'text', v: '草www' }] };
+
+      const w34First = cache.estimateCommentWidth(msg, 34, 'sans-serif');
+      const w48First = cache.estimateCommentWidth(msg, 48, 'sans-serif');
+      const w34Second = cache.estimateCommentWidth(msg, 34, 'sans-serif');
+      const w48Second = cache.estimateCommentWidth(msg, 48, 'sans-serif');
+
+      expect(w34Second).toBe(w34First);
+      expect(w48Second).toBe(w48First);
+      // Only 1 measureText per font bucket (2 total), zero recomputation when switching back
+      expect(measureTextSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      globalThis.OffscreenCanvas = origOffscreen;
+    }
   });
 });

@@ -13,20 +13,24 @@ import {
   nativeSetTimeout,
 } from '../optimizer/page-env.js';
 import {
+  MAX_CHAT_ROW_POOL,
+  MAX_EMOJI_IMG_POOL,
   VIRTUAL_CHAT_MAX_HISTORY,
   VIRTUAL_CHAT_PAUSED_MAX_HISTORY,
   VIRTUAL_CHAT_TRIM_BATCH,
 } from '../shared/constants.js';
 import { computeFontFamily } from '../shared/settings.js';
+import { createGenerationalSet } from '../shared/utils.js';
 import virtualChatCss from '../styles/virtual-chat.css?raw';
 
 const VIRTUAL_CHAT_STYLE_ID = 'ytvc-styles';
 const BOTTOM_CLAMP_TOLERANCE_PX = 3;
 const REENGAGE_BOTTOM_THRESHOLD_PX = 10;
 const RESIZE_SCROLL_GRACE_MS = 300;
+const RENDER_MIN_INTERVAL_MS = 64;
 const FLOOD_THROTTLE_THRESHOLD = 18;
 const FLOOD_BATCH_MS = 64;
-const MAX_REPLAY_QUEUE = 4000;
+const MAX_REPLAY_QUEUE = 6000;
 
 // ---------------------------------------------------------------------------
 // Pure Chat History Model (100% unit-testable, O(1) id lookup & batch trim)
@@ -171,66 +175,253 @@ export function createChatHistoryModel({
 }
 
 // ---------------------------------------------------------------------------
-// DOM Row Population (Trusted-Types Safe)
+// DOM Row Population & Structured Node Pools (Trusted-Types Safe)
 // ---------------------------------------------------------------------------
+// Trades extra memory (up to MAX_CHAT_ROW_POOL recycled normal rows + pooled emoji
+// & badge <img> elements) to eliminate per-message document.createElement() and GC.
 
-function appendRunsToContainer(doc, container, runs) {
-  for (let i = 0; i < runs.length; i++) {
-    const r = runs[i];
-    if (r.t === 'text') {
-      container.appendChild(doc.createTextNode(r.v));
-    } else if (r.t === 'emoji' && r.src) {
-      const img = doc.createElement('img');
-      img.className = 'ytvc-emoji';
-      img.src = r.src;
-      img.alt = r.alt || '';
-      img.decoding = 'async';
-      img.loading = 'lazy';
-      img.referrerPolicy = 'no-referrer';
-      container.appendChild(img);
-    }
+function setTextNodeValue(textNode, value) {
+  if ('data' in textNode) {
+    textNode.data = value;
+  } else {
+    textNode.textContent = value;
   }
 }
 
-function appendBadgesToContainer(doc, container, badges) {
-  if (!Array.isArray(badges) || badges.length === 0) return;
-  for (let i = 0; i < badges.length; i++) {
-    const b = badges[i];
-    if (b.type === 'img' && b.src) {
-      const img = doc.createElement('img');
-      img.className = 'ytvc-badge-icon';
-      img.src = b.src;
-      img.alt = b.label || '';
-      img.title = b.label || '';
+function createChatDomPools(doc) {
+  const normalRowPool = [];
+  const emojiImgPool = [];
+  const badgeImgPool = [];
+  const modTagPool = [];
+
+  function acquireEmojiImg(src, alt) {
+    let img = emojiImgPool.pop();
+    if (!img) {
+      img = doc.createElement('img');
+      img.className = 'ytvc-emoji';
       img.decoding = 'async';
       img.loading = 'lazy';
       img.referrerPolicy = 'no-referrer';
-      container.appendChild(img);
-    } else if (b.type === 'icon' && b.iconType === 'MODERATOR') {
-      const tag = doc.createElement('span');
+    }
+    if (img.src !== src) img.src = src;
+    img.alt = alt || '';
+    return img;
+  }
+
+  function acquireBadgeImg(src, label) {
+    let img = badgeImgPool.pop();
+    if (!img) {
+      img = doc.createElement('img');
+      img.className = 'ytvc-badge-icon';
+      img.decoding = 'async';
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+    }
+    if (img.src !== src) img.src = src;
+    img.alt = label || '';
+    img.title = label || '';
+    return img;
+  }
+
+  function acquireModTag(label) {
+    let tag = modTagPool.pop();
+    if (!tag) {
+      tag = doc.createElement('span');
       tag.className = 'ytvc-badge-tag';
       tag.textContent = 'MOD';
-      tag.title = b.label || 'Moderator';
-      container.appendChild(tag);
+    }
+    tag.title = label || 'Moderator';
+    return tag;
+  }
+
+  function recycleInlineChildren(container) {
+    const children = container.children;
+    if (children && children.length > 0) {
+      for (let i = children.length - 1; i >= 0; i--) {
+        const child = children[i];
+        const cls = child.className;
+        if (cls === 'ytvc-emoji' && emojiImgPool.length < MAX_EMOJI_IMG_POOL) {
+          emojiImgPool.push(child);
+        } else if (cls === 'ytvc-badge-icon' && badgeImgPool.length < MAX_EMOJI_IMG_POOL) {
+          badgeImgPool.push(child);
+        } else if (cls === 'ytvc-badge-tag' && modTagPool.length < 64) {
+          modTagPool.push(child);
+        }
+      }
+    }
+    container.textContent = '';
+  }
+
+  function createNormalSlot() {
+    const rowEl = doc.createElement('div');
+    rowEl.className = 'ytvc-row';
+
+    const wrapEl = doc.createElement('div');
+    wrapEl.className = 'ytvc-normal';
+
+    const avatarEl = doc.createElement('img');
+    avatarEl.className = 'ytvc-avatar';
+    avatarEl.alt = '';
+    avatarEl.decoding = 'async';
+    avatarEl.loading = 'lazy';
+    avatarEl.referrerPolicy = 'no-referrer';
+    avatarEl.hidden = true;
+    wrapEl.appendChild(avatarEl);
+
+    const contentEl = doc.createElement('div');
+    contentEl.className = 'ytvc-content';
+
+    const metaEl = doc.createElement('span');
+    metaEl.className = 'ytvc-meta';
+
+    const timeEl = doc.createElement('span');
+    timeEl.className = 'ytvc-time';
+    timeEl.hidden = true;
+    const timeTextNode = doc.createTextNode('');
+    timeEl.appendChild(timeTextNode);
+    metaEl.appendChild(timeEl);
+
+    const badgeWrapEl = doc.createElement('span');
+    badgeWrapEl.className = 'ytvc-badges';
+    metaEl.appendChild(badgeWrapEl);
+
+    const authorEl = doc.createElement('span');
+    authorEl.className = 'ytvc-author';
+    authorEl.hidden = true;
+    const authorTextNode = doc.createTextNode('');
+    authorEl.appendChild(authorTextNode);
+    metaEl.appendChild(authorEl);
+
+    contentEl.appendChild(metaEl);
+
+    const msgEl = doc.createElement('span');
+    msgEl.className = 'ytvc-msg';
+    const msgTextNode = doc.createTextNode('');
+    msgEl.appendChild(msgTextNode);
+    contentEl.appendChild(msgEl);
+
+    wrapEl.appendChild(contentEl);
+    rowEl.appendChild(wrapEl);
+
+    return {
+      type: 'normal',
+      rowEl,
+      avatarEl,
+      avatarSrc: '',
+      timeEl,
+      timeTextNode,
+      badgeWrapEl,
+      hasBadges: false,
+      authorEl,
+      authorTextNode,
+      authorType: '',
+      msgEl,
+      msgTextNode,
+      isSimpleMsg: true,
+    };
+  }
+
+  function appendRunsToContainer(container, runs) {
+    for (let i = 0; i < runs.length; i++) {
+      const r = runs[i];
+      if (r.t === 'text') {
+        container.appendChild(doc.createTextNode(r.v));
+      } else if (r.t === 'emoji' && r.src) {
+        container.appendChild(acquireEmojiImg(r.src, r.alt));
+      }
     }
   }
-}
 
-function populateRowElement(doc, rowEl, item) {
-  rowEl.textContent = '';
-
-  if (item.deleted) {
-    rowEl.className = 'ytvc-row';
-    const wrap = doc.createElement('div');
-    wrap.className = 'ytvc-normal ytvc-deleted';
-    wrap.textContent = '[削除されたメッセージ]';
-    rowEl.appendChild(wrap);
-    return;
+  function appendBadgesToContainer(container, badges) {
+    if (!Array.isArray(badges) || badges.length === 0) return false;
+    let added = false;
+    for (let i = 0; i < badges.length; i++) {
+      const b = badges[i];
+      if (b.type === 'img' && b.src) {
+        container.appendChild(acquireBadgeImg(b.src, b.label));
+        added = true;
+      } else if (b.type === 'icon' && b.iconType === 'MODERATOR') {
+        container.appendChild(acquireModTag(b.label));
+        added = true;
+      }
+    }
+    return added;
   }
 
-  // Highlight cards: Super Chat / Super Sticker / Membership
-  if (item.kind === 'superchat' || item.kind === 'supersticker' || item.kind === 'membership') {
+  function populateNormalSlot(slot, item, design) {
+    // 1. Avatar (skip setting src when avatars are hidden to avoid image decode/fetch work)
+    if (item.authorPhoto && !design.hideAvatars) {
+      if (slot.avatarSrc !== item.authorPhoto) {
+        slot.avatarEl.src = item.authorPhoto;
+        slot.avatarSrc = item.authorPhoto;
+      }
+      slot.avatarEl.hidden = false;
+    } else {
+      slot.avatarEl.hidden = true;
+    }
+
+    // 2. Timestamp (skip work when hidden)
+    if (item.timestampText && design.showTime) {
+      setTextNodeValue(slot.timeTextNode, item.timestampText);
+      slot.timeEl.hidden = false;
+    } else {
+      slot.timeEl.hidden = true;
+    }
+
+    // 3. Badges
+    if (slot.hasBadges) {
+      recycleInlineChildren(slot.badgeWrapEl);
+      slot.hasBadges = false;
+    }
+    if (design.showAuthor && item.badges && item.badges.length > 0) {
+      slot.hasBadges = appendBadgesToContainer(slot.badgeWrapEl, item.badges);
+    }
+
+    // 4. Author name
+    if (item.authorName && design.showAuthor) {
+      const nextType = item.authorType || '';
+      if (slot.authorType !== nextType) {
+        slot.authorEl.className = nextType ? `ytvc-author ytvc-author-${nextType}` : 'ytvc-author';
+        slot.authorType = nextType;
+      }
+      setTextNodeValue(slot.authorTextNode, item.authorName);
+      slot.authorEl.hidden = false;
+    } else {
+      slot.authorEl.hidden = true;
+    }
+
+    // 5. Message body (zero-allocation fast path for single plain-text run)
+    const runs = item.runs || [];
+    if (runs.length === 1 && runs[0].t === 'text') {
+      if (!slot.isSimpleMsg) {
+        recycleInlineChildren(slot.msgEl);
+        slot.msgEl.appendChild(slot.msgTextNode);
+        slot.isSimpleMsg = true;
+      }
+      setTextNodeValue(slot.msgTextNode, runs[0].v);
+    } else {
+      if (slot.isSimpleMsg) {
+        slot.msgEl.textContent = '';
+        slot.isSimpleMsg = false;
+      } else {
+        recycleInlineChildren(slot.msgEl);
+      }
+      appendRunsToContainer(slot.msgEl, runs);
+    }
+  }
+
+  function populateSpecialRow(rowEl, item, design) {
+    rowEl.textContent = '';
     rowEl.className = 'ytvc-row';
+
+    if (item.deleted) {
+      const wrap = doc.createElement('div');
+      wrap.className = 'ytvc-normal ytvc-deleted';
+      wrap.textContent = '[削除されたメッセージ]';
+      rowEl.appendChild(wrap);
+      return;
+    }
+
     const card = doc.createElement('div');
     card.className = 'ytvc-card';
 
@@ -239,7 +430,7 @@ function populateRowElement(doc, rowEl, item) {
     header.style.backgroundColor = item.headerColor || '#1e88e5';
     header.style.color = item.headerTextColor || '#ffffff';
 
-    if (item.authorPhoto) {
+    if (item.authorPhoto && !design.hideAvatars) {
       const avatar = doc.createElement('img');
       avatar.className = 'ytvc-avatar';
       avatar.src = item.authorPhoto;
@@ -252,7 +443,7 @@ function populateRowElement(doc, rowEl, item) {
 
     const meta = doc.createElement('div');
     meta.className = 'ytvc-card-meta';
-    if (item.authorName) {
+    if (item.authorName && design.showAuthor) {
       const authorEl = doc.createElement('span');
       authorEl.className = 'ytvc-card-author';
       authorEl.textContent = item.authorName;
@@ -283,63 +474,83 @@ function populateRowElement(doc, rowEl, item) {
       body.className = 'ytvc-card-body';
       body.style.backgroundColor = item.bodyColor || item.headerColor || '#1e88e5';
       body.style.color = item.bodyTextColor || '#ffffff';
-      appendRunsToContainer(doc, body, item.runs);
+      appendRunsToContainer(body, item.runs);
       card.appendChild(body);
     }
 
     rowEl.appendChild(card);
-    return;
   }
 
-  // Standard message row
-  rowEl.className = 'ytvc-row';
-  const wrap = doc.createElement('div');
-  wrap.className = 'ytvc-normal';
-
-  if (item.authorPhoto) {
-    const avatar = doc.createElement('img');
-    avatar.className = 'ytvc-avatar';
-    avatar.src = item.authorPhoto;
-    avatar.alt = '';
-    avatar.decoding = 'async';
-    avatar.loading = 'lazy';
-    avatar.referrerPolicy = 'no-referrer';
-    wrap.appendChild(avatar);
+  function isNormalItem(item) {
+    return (
+      !item.deleted &&
+      item.kind !== 'superchat' &&
+      item.kind !== 'supersticker' &&
+      item.kind !== 'membership'
+    );
   }
 
-  const content = doc.createElement('div');
-  content.className = 'ytvc-content';
-
-  const meta = doc.createElement('span');
-  meta.className = 'ytvc-meta';
-
-  if (item.timestampText) {
-    const timeEl = doc.createElement('span');
-    timeEl.className = 'ytvc-time';
-    timeEl.textContent = item.timestampText;
-    meta.appendChild(timeEl);
+  function acquireRowRecord(item, design) {
+    if (isNormalItem(item)) {
+      const slot = normalRowPool.pop() || createNormalSlot();
+      populateNormalSlot(slot, item, design);
+      return slot;
+    }
+    const rowEl = doc.createElement('div');
+    populateSpecialRow(rowEl, item, design);
+    return { type: 'special', rowEl };
   }
 
-  appendBadgesToContainer(doc, meta, item.badges);
-
-  if (item.authorName) {
-    const authorEl = doc.createElement('span');
-    authorEl.className = item.authorType
-      ? `ytvc-author ytvc-author-${item.authorType}`
-      : 'ytvc-author';
-    authorEl.textContent = item.authorName;
-    meta.appendChild(authorEl);
+  function updateRowRecord(rec, item, design) {
+    if (rec.type === 'normal' && isNormalItem(item)) {
+      populateNormalSlot(rec, item, design);
+      return;
+    }
+    if (rec.type === 'normal') {
+      // Transition normal row -> deleted/special in-place
+      if (rec.hasBadges) {
+        recycleInlineChildren(rec.badgeWrapEl);
+        rec.hasBadges = false;
+      }
+      if (!rec.isSimpleMsg) {
+        recycleInlineChildren(rec.msgEl);
+        rec.isSimpleMsg = true;
+      }
+      rec.type = 'special';
+    }
+    populateSpecialRow(rec.rowEl, item, design);
   }
 
-  content.appendChild(meta);
+  function releaseRowRecord(rec) {
+    if (!rec || rec.type !== 'normal') return;
+    if (normalRowPool.length >= MAX_CHAT_ROW_POOL) return;
+    if (rec.hasBadges) {
+      recycleInlineChildren(rec.badgeWrapEl);
+      rec.hasBadges = false;
+    }
+    if (!rec.isSimpleMsg) {
+      recycleInlineChildren(rec.msgEl);
+      rec.msgEl.appendChild(rec.msgTextNode);
+      rec.isSimpleMsg = true;
+    }
+    setTextNodeValue(rec.msgTextNode, '');
+    normalRowPool.push(rec);
+  }
 
-  const msgEl = doc.createElement('span');
-  msgEl.className = 'ytvc-msg';
-  appendRunsToContainer(doc, msgEl, item.runs || []);
-  content.appendChild(msgEl);
+  function clearPools() {
+    normalRowPool.length = 0;
+    emojiImgPool.length = 0;
+    badgeImgPool.length = 0;
+    modTagPool.length = 0;
+  }
 
-  wrap.appendChild(content);
-  rowEl.appendChild(wrap);
+  return {
+    acquireRowRecord,
+    updateRowRecord,
+    releaseRowRecord,
+    clearPools,
+    getPoolSize: () => normalRowPool.length,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -398,22 +609,24 @@ export function createVirtualChatController({
   }
 
   let design = normalizeDesign(designSettings);
+  const domPools = createChatDomPools(doc);
 
-  // Rendered DOM rows keyed by stable item.uid -> HTMLElement
+  // Rendered DOM rows keyed by stable item.uid -> rowRecord ({ type, rowEl, ... })
   const rowByUid = new Map();
   const dirtyUids = new Set();
 
-  // Incoming live message batch buffer (coalesced per frame / flood-throttled)
+  // Incoming live message batch buffer (leading-edge throttled per RENDER_MIN_INTERVAL_MS)
   let pendingAdds = [];
   let pendingRender = false;
   let renderRafId = 0;
-  let floodTimerId = null;
+  let batchTimerId = null;
+  let lastRenderAt = 0;
 
   // Replay queue & synced video playback clock (for /live_chat_replay)
   let replayQueue = [];
   let replayCursor = 0;
-  const replaySeenIds = new Set();
-  const flowSeenIds = new Set();
+  const replaySeenIds = createGenerationalSet(10000);
+  const flowSeenIds = createGenerationalSet(10000);
   let replayTickTimerId = null;
   let replayFallbackClockTimerId = null;
   let hasPlaybackSync = false;
@@ -504,7 +717,7 @@ export function createVirtualChatController({
       }
       scrollBtnEl.hidden = true;
       snapToBottom();
-      scheduleRender();
+      scheduleRender(true);
     });
 
     // Clear resize grace immediately if the user starts a pointer/touch/keyboard scroll gesture
@@ -560,7 +773,7 @@ export function createVirtualChatController({
 
         if (autoScroll && withinResizeGrace) {
           needsBottomSnap = true;
-          scheduleRender();
+          scheduleRender(true);
           return;
         }
 
@@ -588,7 +801,7 @@ export function createVirtualChatController({
             if (model.items.length > maxHistory) {
               needsTrimToMax = true;
               needsBottomSnap = true;
-              scheduleRender();
+              scheduleRender(true);
             }
           }
         }
@@ -745,14 +958,14 @@ export function createVirtualChatController({
             if (scrollBtnEl) {
               scrollBtnEl.hidden = true;
             }
-            scheduleRender();
+            scheduleRender(true);
           }
         }
       });
       resizeObserver.observe(viewportEl);
     }
 
-    scheduleRender();
+    scheduleRender(true);
     return true;
   }
 
@@ -775,6 +988,7 @@ export function createVirtualChatController({
   function renderFrame() {
     renderRafId = 0;
     pendingRender = false;
+    lastRenderAt = getNowMs();
 
     // Self-heal if Polymer cleared #item-list (e.g. Top Chat <-> Live Chat switch)
     if (rootEl && !rootEl.isConnected) {
@@ -797,7 +1011,7 @@ export function createVirtualChatController({
       lastScrollClientHeight = liveViewportH;
     }
 
-    // 1. Append newly arrived messages in a single DocumentFragment
+    // 1. Append newly arrived messages in a single DocumentFragment using pooled rows
     if (pendingAdds.length > 0) {
       const incoming = pendingAdds;
       pendingAdds = [];
@@ -806,10 +1020,9 @@ export function createVirtualChatController({
         const frag = doc.createDocumentFragment();
         for (let i = 0; i < added.length; i++) {
           const item = added[i];
-          const rowEl = doc.createElement('div');
-          populateRowElement(doc, rowEl, item);
-          rowByUid.set(item.uid, rowEl);
-          frag.appendChild(rowEl);
+          const rec = domPools.acquireRowRecord(item, design);
+          rowByUid.set(item.uid, rec);
+          frag.appendChild(rec.rowEl);
         }
         listEl.appendChild(frag);
         if (autoScroll) {
@@ -818,19 +1031,19 @@ export function createVirtualChatController({
       }
     }
 
-    // 2. Update only rows modified by moderation (deletions / replacements)
+    // 2. Update only rows modified by moderation (deletions / replacements) or visibility toggle
     if (dirtyUids.size > 0) {
       for (const uid of dirtyUids) {
-        const rowEl = rowByUid.get(uid);
+        const rec = rowByUid.get(uid);
         const item = model.getByUid(uid);
-        if (rowEl && item) {
-          populateRowElement(doc, rowEl, item);
+        if (rec && item) {
+          domPools.updateRowRecord(rec, item, design);
         }
       }
       dirtyUids.clear();
     }
 
-    // 3. Batch-trim oldest rows with hysteresis (deferred while scrolled up reading)
+    // 3. Batch-trim oldest rows with hysteresis and recycle detached normal rows into pool
     const evicted = needsTrimToMax
       ? model.trimToMax()
       : model.evictOverflow({ paused: !autoScroll });
@@ -838,10 +1051,11 @@ export function createVirtualChatController({
     if (evicted.length > 0) {
       for (let i = 0; i < evicted.length; i++) {
         const uid = evicted[i].uid;
-        const rowEl = rowByUid.get(uid);
-        if (rowEl) {
-          rowEl.remove();
+        const rec = rowByUid.get(uid);
+        if (rec) {
+          rec.rowEl.remove();
           rowByUid.delete(uid);
+          domPools.releaseRowRecord(rec);
         }
       }
       if (autoScroll) {
@@ -862,18 +1076,36 @@ export function createVirtualChatController({
     }
   }
 
-  function scheduleRender() {
+  function scheduleRender(immediate = false) {
     if (doc.hidden) return;
+    if (immediate) {
+      if (batchTimerId !== null) {
+        nativeClearTimeout(batchTimerId);
+        batchTimerId = null;
+      }
+      pendingRender = true;
+      if (!renderRafId) {
+        renderRafId = nativeRAF(renderFrame);
+      }
+      return;
+    }
     if (pendingRender) return;
     pendingRender = true;
 
-    if (pendingAdds.length >= FLOOD_THROTTLE_THRESHOLD && !floodTimerId) {
-      floodTimerId = nativeSetTimeout(() => {
-        floodTimerId = null;
+    const now = getNowMs();
+    const elapsed = lastRenderAt > 0 ? now - lastRenderAt : RENDER_MIN_INTERVAL_MS;
+    const minDelay =
+      pendingAdds.length >= FLOOD_THROTTLE_THRESHOLD
+        ? FLOOD_BATCH_MS
+        : Math.max(0, RENDER_MIN_INTERVAL_MS - elapsed);
+
+    if (minDelay > 0 && batchTimerId === null) {
+      batchTimerId = nativeSetTimeout(() => {
+        batchTimerId = null;
         if (!renderRafId) {
           renderRafId = nativeRAF(renderFrame);
         }
-      }, FLOOD_BATCH_MS);
+      }, minDelay);
       return;
     }
 
@@ -883,17 +1115,7 @@ export function createVirtualChatController({
   }
 
   function rememberFlowId(id) {
-    if (!id) return true;
-    if (flowSeenIds.has(id)) return false;
-    flowSeenIds.add(id);
-    if (flowSeenIds.size > 3000) {
-      let removed = 0;
-      for (const key of flowSeenIds) {
-        flowSeenIds.delete(key);
-        if (++removed >= 1000) break;
-      }
-    }
-    return true;
+    return flowSeenIds.remember(id);
   }
 
   function getFlowDedupeId(item) {
@@ -962,17 +1184,7 @@ export function createVirtualChatController({
       const entry = entries[i];
       if (!entry || !entry.item) continue;
       const id = entry.item.id;
-      if (id) {
-        if (replaySeenIds.has(id)) continue;
-        replaySeenIds.add(id);
-        if (replaySeenIds.size > 3000) {
-          let removed = 0;
-          for (const key of replaySeenIds) {
-            replaySeenIds.delete(key);
-            if (++removed >= 1000) break;
-          }
-        }
-      }
+      if (id && !replaySeenIds.remember(id)) continue;
       if (entry.offsetMs < lastOffset) {
         needsSort = true;
       }
@@ -1082,6 +1294,9 @@ export function createVirtualChatController({
     pendingAdds = [];
     dirtyUids.clear();
     model.clear();
+    for (const rec of rowByUid.values()) {
+      domPools.releaseRowRecord(rec);
+    }
     rowByUid.clear();
     if (listEl) {
       listEl.textContent = '';
@@ -1089,7 +1304,7 @@ export function createVirtualChatController({
     autoScroll = true;
     needsBottomSnap = true;
     needsTrimToMax = false;
-    scheduleRender();
+    scheduleRender(true);
   }
 
   // ---- Main Consumer for Chat Interceptor ----
@@ -1199,7 +1414,7 @@ export function createVirtualChatController({
       if (autoScroll) {
         needsBottomSnap = true;
       }
-      scheduleRender();
+      scheduleRender(true);
     }
   };
   doc.addEventListener('visibilitychange', onVisibilityChange, { passive: true });
@@ -1208,13 +1423,16 @@ export function createVirtualChatController({
     if (!nextSettings || typeof nextSettings !== 'object') return;
     const next = normalizeDesign(nextSettings);
 
-    const changed =
-      next.fontFamily !== design.fontFamily ||
+    const visibilityFieldsChanged =
       next.hideAvatars !== design.hideAvatars ||
+      next.showTime !== design.showTime ||
+      next.showAuthor !== design.showAuthor;
+
+    const changed =
+      visibilityFieldsChanged ||
+      next.fontFamily !== design.fontFamily ||
       next.avatarSize !== design.avatarSize ||
       next.twoLine !== design.twoLine ||
-      next.showTime !== design.showTime ||
-      next.showAuthor !== design.showAuthor ||
       next.timeFontSize !== design.timeFontSize ||
       next.authorFontSize !== design.authorFontSize ||
       next.messageFontSize !== design.messageFontSize ||
@@ -1226,9 +1444,17 @@ export function createVirtualChatController({
     design = next;
     syncDesignToRoot();
 
-    if (changed && autoScroll) {
-      needsBottomSnap = true;
-      scheduleRender();
+    if (visibilityFieldsChanged && rowByUid.size > 0) {
+      for (const uid of rowByUid.keys()) {
+        dirtyUids.add(uid);
+      }
+    }
+
+    if (changed && (autoScroll || visibilityFieldsChanged)) {
+      if (autoScroll) {
+        needsBottomSnap = true;
+      }
+      scheduleRender(true);
     }
   }
 
@@ -1244,7 +1470,7 @@ export function createVirtualChatController({
     }
     if (autoScroll) {
       needsBottomSnap = true;
-      scheduleRender();
+      scheduleRender(true);
     }
   }
 
@@ -1263,9 +1489,9 @@ export function createVirtualChatController({
       nativeCancelRAF(renderRafId);
       renderRafId = 0;
     }
-    if (floodTimerId !== null) {
-      nativeClearTimeout(floodTimerId);
-      floodTimerId = null;
+    if (batchTimerId !== null) {
+      nativeClearTimeout(batchTimerId);
+      batchTimerId = null;
     }
     disconnectMountObserver();
     mountedHostEl = null;
@@ -1278,6 +1504,7 @@ export function createVirtualChatController({
     rootEl?.remove();
     rowByUid.clear();
     dirtyUids.clear();
+    domPools.clearPools();
     isMounted = false;
   }
 
@@ -1292,6 +1519,7 @@ export function createVirtualChatController({
     getStats: () => ({
       historyCount: model.items.length,
       renderedDomRows: rowByUid.size,
+      pooledRows: domPools.getPoolSize(),
       lastFlowSentAt,
     }),
   };

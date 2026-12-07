@@ -147,6 +147,7 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
           {
             [MSG_FLAG]: true,
             type: 'CHAT_FRAME_READY',
+            isReplay: window.location.pathname.startsWith('/live_chat_replay'),
           },
           window.location.origin,
         );
@@ -259,6 +260,7 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
         {
           [MSG_FLAG]: true,
           type: 'CHAT_FRAME_READY',
+          isReplay: window.location.pathname.startsWith('/live_chat_replay'),
         },
         window.location.origin,
       );
