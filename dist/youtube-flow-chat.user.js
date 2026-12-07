@@ -576,6 +576,7 @@
 	var OVERSCAN_PX = 240;
 	var BOTTOM_CLAMP_TOLERANCE_PX = 3;
 	var REENGAGE_BOTTOM_THRESHOLD_PX = 10;
+	var RESIZE_SCROLL_GRACE_MS = 300;
 	var FLOOD_THROTTLE_THRESHOLD = 18;
 	var FLOOD_BATCH_MS = 64;
 	var MAX_REPLAY_QUEUE = 4e3;
@@ -894,6 +895,8 @@
 		let mountedHostEl = null;
 		let viewportHeight = 480;
 		let viewportWidth = 0;
+		let lastScrollClientHeight = 0;
+		let lastViewportResizeAt = 0;
 		let wasHiddenBySize = false;
 		let autoScroll = true;
 		let needsBottomSnap = true;
@@ -958,6 +961,20 @@
 				rowPool.push(el);
 			}
 		}
+		function getNowMs() {
+			return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+		}
+		function markViewportResized(nextH) {
+			lastViewportResizeAt = getNowMs();
+			if (nextH > 0) lastScrollClientHeight = nextH;
+		}
+		function clearResizeGraceOnUserInput() {
+			lastViewportResizeAt = 0;
+		}
+		function getBottomScrollTop(totalHeight, vh) {
+			const contentH = Math.max(viewportEl?.scrollHeight || 0, totalHeight || 0);
+			return Math.max(0, contentH - Math.max(0, vh || 0));
+		}
 		function setViewportScrollTop(nextTop) {
 			if (!viewportEl) return;
 			const clamped = Math.max(0, nextTop);
@@ -1005,11 +1022,16 @@
 				scrollBtnEl.hidden = true;
 				if (viewportEl) {
 					const vh = viewportEl.clientHeight || viewportHeight;
-					setViewportScrollTop(Math.max(0, model.getTotalHeight() - vh));
+					setViewportScrollTop(getBottomScrollTop(model.getTotalHeight(), vh));
 				}
 				scheduleRender();
 			});
+			viewportEl.addEventListener("pointerdown", clearResizeGraceOnUserInput, { passive: true });
+			viewportEl.addEventListener("mousedown", clearResizeGraceOnUserInput, { passive: true });
+			viewportEl.addEventListener("touchstart", clearResizeGraceOnUserInput, { passive: true });
+			viewportEl.addEventListener("keydown", clearResizeGraceOnUserInput, { passive: true });
 			viewportEl.addEventListener("wheel", (e) => {
+				clearResizeGraceOnUserInput();
 				if (!viewportEl || e.deltaY >= 0 || !autoScroll) return;
 				const vh = viewportEl.clientHeight || viewportHeight;
 				if (!(Math.max(viewportEl.scrollHeight || 0, model.getTotalHeight()) > vh + 2)) return;
@@ -1019,11 +1041,21 @@
 			}, { passive: true });
 			viewportEl.addEventListener("scroll", () => {
 				if (!viewportEl || viewportEl.clientHeight <= 0) return;
+				const now = getNowMs();
 				const curScrollTop = viewportEl.scrollTop;
 				const prevScrollTop = lastScrollTop;
 				lastScrollTop = curScrollTop;
-				const vh = viewportEl.clientHeight || viewportHeight;
-				const distFromBottom = Math.max(0, Math.max(viewportEl.scrollHeight || 0, model.getTotalHeight()) - vh) - curScrollTop;
+				const curClientH = viewportEl.clientHeight;
+				const heightChanged = curClientH !== (lastScrollClientHeight || viewportHeight);
+				if (heightChanged) markViewportResized(curClientH);
+				const vh = curClientH || viewportHeight;
+				const distFromBottom = getBottomScrollTop(model.getTotalHeight(), vh) - curScrollTop;
+				const withinResizeGrace = heightChanged || lastViewportResizeAt > 0 && now - lastViewportResizeAt < RESIZE_SCROLL_GRACE_MS;
+				if (autoScroll && withinResizeGrace) {
+					needsBottomSnap = true;
+					scheduleRender();
+					return;
+				}
 				if (curScrollTop < prevScrollTop - 1 && distFromBottom > BOTTOM_CLAMP_TOLERANCE_PX || curScrollTop < prevScrollTop - .1 && distFromBottom > REENGAGE_BOTTOM_THRESHOLD_PX) {
 					if (autoScroll) {
 						autoScroll = false;
@@ -1110,7 +1142,10 @@
 			mountedHostEl = itemListHost;
 			if (hostChanged || mountObserverMode !== "shallow") attachShallowHostWatchers(itemListHost);
 			const measuredH = viewportEl.clientHeight;
-			if (measuredH > 0) viewportHeight = measuredH;
+			if (measuredH > 0) {
+				viewportHeight = measuredH;
+				lastScrollClientHeight = measuredH;
+			}
 			const measuredW = viewportEl.clientWidth;
 			if (measuredW > 0) viewportWidth = measuredW;
 			if (reattached) {
@@ -1131,6 +1166,7 @@
 					const heightChanged = nextH !== viewportHeight;
 					const widthChanged = nextW > 0 && nextW !== viewportWidth;
 					if (heightChanged || widthChanged || restoredFromHidden) {
+						if (heightChanged || restoredFromHidden) markViewportResized(nextH);
 						viewportHeight = nextH;
 						if (nextW > 0) viewportWidth = nextW;
 						if (autoScroll || restoredFromHidden) {
@@ -1170,14 +1206,15 @@
 				return;
 			}
 			if (liveViewportH !== viewportHeight) {
+				markViewportResized(liveViewportH);
 				viewportHeight = liveViewportH;
 				if (autoScroll) needsBottomSnap = true;
-			}
+			} else if (lastScrollClientHeight === 0) lastScrollClientHeight = liveViewportH;
 			const totalBefore = model.getTotalHeight();
 			spacerEl.style.height = `${totalBefore}px`;
 			if (autoScroll && needsBottomSnap) {
 				needsBottomSnap = false;
-				setViewportScrollTop(Math.max(0, totalBefore - viewportHeight));
+				setViewportScrollTop(getBottomScrollTop(totalBefore, viewportHeight));
 			} else if (autoScroll) lastScrollTop = viewportEl.scrollTop;
 			const scrollTop = viewportEl.scrollTop;
 			const { start, end } = model.getVisibleRange(scrollTop, viewportHeight);
@@ -1248,7 +1285,7 @@
 						record.y = nextY;
 					}
 				}
-				if (autoScroll) setViewportScrollTop(Math.max(0, totalAfter - viewportHeight));
+				if (autoScroll) setViewportScrollTop(getBottomScrollTop(totalAfter, viewportHeight));
 			}
 			if (scrollBtnEl) scrollBtnEl.hidden = autoScroll;
 		}

@@ -833,6 +833,29 @@ describe('virtual chat auto-scroll stability', () => {
     viewport.dispatchEvent('scroll');
     expect(scrollBtn.hidden).toBe(true);
 
+    // 5. Even if scroll fires with a larger gap (e.g. 18px) while viewport height changes
+    // from 2 lines -> 1 line, stay auto-scrolling and snap back to bottom on next frame
+    viewport.clientHeight = 538;
+    viewport.scrollTop = 1344 - 538 - 18;
+    viewport.dispatchEvent('scroll');
+    expect(scrollBtn.hidden).toBe(true);
+    await env.waitFrame();
+    expect(viewport.scrollTop).toBe(1344 - 538);
+    expect(scrollBtn.hidden).toBe(true);
+
+    // 6. A delayed second scroll event within the resize grace window also keeps auto-scroll active
+    viewport.scrollTop = 1344 - 538 - 12;
+    viewport.dispatchEvent('scroll');
+    expect(scrollBtn.hidden).toBe(true);
+    await env.waitFrame();
+    expect(viewport.scrollTop).toBe(1344 - 538);
+
+    // 7. Explicit user pointer/wheel interaction clears resize grace immediately and pauses auto-scroll
+    viewport.dispatchEvent('pointerdown');
+    viewport.scrollTop = 1344 - 538 - 24;
+    viewport.dispatchEvent('scroll');
+    expect(scrollBtn.hidden).toBe(false);
+
     vc.destroy();
   });
 
