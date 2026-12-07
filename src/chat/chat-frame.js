@@ -3,8 +3,14 @@
 // ---------------------------------------------------------------------------
 
 import { BATCH_FLUSH_INTERVAL_MS, MSG_FLAG, STORAGE_KEY } from '../shared/constants.js';
-import { loadSettings, sanitizeSettings, writeVirtualChatModeHint } from '../shared/settings.js';
+import {
+  loadSettings,
+  sanitizeSettings,
+  saveSettings,
+  writeVirtualChatModeHint,
+} from '../shared/settings.js';
 import { clamp } from '../shared/utils.js';
+import { createChatHeaderMenuController } from './chat-header-menu.js';
 import { parseBoostEntry, parseStandardEntry } from './dom-parser.js';
 import { createVirtualChatController } from './virtual-chat.js';
 
@@ -38,8 +44,13 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
 
   let reloadingForMode = false;
   let activeVirtualChat = null;
+  let currentOptVirtualChat = bootedWithVirtualChat;
+  let headerMenu = null;
+
   function reloadIfVirtualModeChanged(nextOptVirtualChat) {
     const nextBool = Boolean(nextOptVirtualChat);
+    currentOptVirtualChat = nextBool;
+    headerMenu?.syncMenuState();
     if (reloadingForMode) return;
     if (nextBool === bootedWithVirtualChat) return;
     reloadingForMode = true;
@@ -59,6 +70,37 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
       }
     }, 60);
   }
+
+  function toggleVirtualChatFromHeader(nextOptVirtualChat) {
+    const nextBool = Boolean(nextOptVirtualChat);
+    const latest = loadSettings();
+    const nextSettings = sanitizeSettings(Object.assign({}, latest, { optVirtualChat: nextBool }));
+    writeVirtualChatModeHint(nextBool);
+    saveSettings(nextSettings);
+    if (canBridgeToParent) {
+      try {
+        window.parent.postMessage(
+          {
+            [MSG_FLAG]: true,
+            type: 'CHAT_VIRTUAL_MODE_CHANGED',
+            optVirtualChat: nextBool,
+          },
+          window.location.origin,
+        );
+      } catch {
+        // Ignore postMessage failure if parent navigated away
+      }
+    }
+    reloadIfVirtualModeChanged(nextBool);
+  }
+
+  headerMenu = createChatHeaderMenuController({
+    doc: document,
+    win: window,
+    getEnabled: () => currentOptVirtualChat,
+    onToggle: toggleVirtualChatFromHeader,
+  });
+  headerMenu.start();
 
   // ---- FAST PATH: Virtual-Scroll Lightweight Chat + Zero-Copy Flow Bridge ----
   if (bootedWithVirtualChat) {

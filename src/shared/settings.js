@@ -192,10 +192,18 @@ export function computeFontFamily(settings) {
   return `"${cleaned}", ${preset.value}`;
 }
 
+function formatShadowOffsetPx(value) {
+  const rounded = Math.round(value * 100) / 100;
+  if (rounded === 0) return '0';
+  return `${rounded.toFixed(2).replace(/\.?0+$/, '')}px`;
+}
+
 /**
  * Build crisp Niconico-style black outline + drop shadow CSS `text-shadow` value.
- * Uses a 4-directional 0px-blur outline plus 1 lightly blurred drop shadow (5 passes total
- * instead of 9–17) to avoid kanji miter spikes while minimizing Chromium Skia rasterization cost.
+ * Uses adaptive concentric 0px-blur circular rings (multiples of 8 directions so cardinal
+ * and 45-degree diagonals are always covered) plus 1 lightly blurred drop shadow.
+ * Keeps corners rounded and gap-free even at larger shadow sizes (e.g. 3.5px–6px) while
+ * avoiding kanji miter spikes and keeping Skia blur work to a single pass.
  */
 export function buildNiconicoTextShadow(shadowSize) {
   const s = clamp(Number(shadowSize) || 0, 0, 6);
@@ -204,15 +212,24 @@ export function buildNiconicoTextShadow(shadowSize) {
   const outlineColor = 'rgba(0, 0, 0, 0.92)';
   const dropColor = 'rgba(0, 0, 0, 0.82)';
 
-  const r = (s * 0.72).toFixed(2);
-  const dropOffset = (s * 0.75).toFixed(2);
-  const dropBlur = (s * 0.85).toFixed(2);
+  const r = s * 0.72;
+  const ringCount = Math.max(1, Math.ceil(r / 1.5));
+  const shadows = [];
 
-  return [
-    `${r}px 0 0 ${outlineColor}`,
-    `-${r}px 0 0 ${outlineColor}`,
-    `0 ${r}px 0 ${outlineColor}`,
-    `0 -${r}px 0 ${outlineColor}`,
-    `${dropOffset}px ${dropOffset}px ${dropBlur}px ${dropColor}`,
-  ].join(', ');
+  for (let ring = 1; ring <= ringCount; ring++) {
+    const radius = (r * ring) / ringCount;
+    const steps = ring * 8;
+    for (let i = 0; i < steps; i++) {
+      const angle = (2 * Math.PI * i) / steps;
+      const x = formatShadowOffsetPx(Math.cos(angle) * radius);
+      const y = formatShadowOffsetPx(Math.sin(angle) * radius);
+      shadows.push(`${x} ${y} 0 ${outlineColor}`);
+    }
+  }
+
+  const dropOffset = formatShadowOffsetPx(s * 0.75);
+  const dropBlur = formatShadowOffsetPx(s * 0.85);
+  shadows.push(`${dropOffset} ${dropOffset} ${dropBlur} ${dropColor}`);
+
+  return shadows.join(', ');
 }

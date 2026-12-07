@@ -56,7 +56,28 @@ describe('settings', () => {
     const ff = computeFontFamily({ fontPreset: 'meiryo', customFont: 'My"Font;{}' });
     expect(ff).toMatch(/^"MyFont", "Meiryo"/);
     expect(buildNiconicoTextShadow(0)).toBe('none');
-    expect(buildNiconicoTextShadow(2)).toMatch(/rgba\(0, 0, 0, 0\.92\)/);
+
+    const smallShadow = buildNiconicoTextShadow(2);
+    expect(smallShadow).toMatch(/rgba\(0, 0, 0, 0\.92\)/);
+    expect(smallShadow).not.toContain('-0px');
+    // 8-direction outline ring + 1 drop shadow (covers diagonals so corners are not clipped)
+    const smallLayers = smallShadow.split(/(?<=\)),\s*/);
+    expect(smallLayers).toHaveLength(9);
+    expect(smallLayers.some((layer) => layer.startsWith('1.02px 1.02px 0 '))).toBe(true);
+    expect(smallLayers.some((layer) => layer.startsWith('-1.02px -1.02px 0 '))).toBe(true);
+
+    // Larger shadow (3.5px): inner 8-dir ring + outer 16-dir ring + 1 blurred drop shadow
+    const largeShadow = buildNiconicoTextShadow(3.5);
+    const largeLayers = largeShadow.split(/(?<=\)),\s*/);
+    expect(largeLayers).toHaveLength(25);
+    expect(largeLayers.some((layer) => layer.startsWith('1.78px 1.78px 0 '))).toBe(true);
+    expect(largeLayers.some((layer) => layer.startsWith('-1.78px -1.78px 0 '))).toBe(true);
+    expect(largeLayers.some((layer) => layer.startsWith('2.33px 0.96px 0 '))).toBe(true);
+    expect(largeLayers.at(-1)).toBe('2.63px 2.63px 2.98px rgba(0, 0, 0, 0.82)');
+
+    // Max shadow (6px): 3 concentric rings (8 + 16 + 24) + 1 blurred drop shadow
+    const maxShadow = buildNiconicoTextShadow(6);
+    expect(maxShadow.split(/(?<=\)),\s*/)).toHaveLength(49);
   });
 });
 

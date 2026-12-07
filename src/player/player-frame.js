@@ -797,6 +797,16 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
         return;
       }
 
+      if (data.type === 'CHAT_VIRTUAL_MODE_CHANGED' && typeof data.optVirtualChat === 'boolean') {
+        if (settings.optVirtualChat !== data.optVirtualChat) {
+          settings = sanitizeSettings(
+            Object.assign({}, settings, { optVirtualChat: data.optVirtualChat }),
+          );
+          settingsPanel.syncSettingsPanelUI();
+        }
+        return;
+      }
+
       if (data.type === 'CHAT_BATCH' && Array.isArray(data.payload)) {
         ensurePlayerAttached();
         const uniqueBatch = filterUniqueFlowMessages(data.payload);
