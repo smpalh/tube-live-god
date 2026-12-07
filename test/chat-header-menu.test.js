@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 
 import {
   CHAT_HEADER_MENU_ITEM_ID,
+  CHAT_HEADER_MENU_POPUP_CLASS,
   CHAT_HEADER_MENU_STYLE_ID,
   createChatHeaderMenuController,
   isHeaderOverflowTrigger,
@@ -442,6 +443,7 @@ describe('chat header three-dot menu toggle', () => {
     // Open header overflow -> injected into shared popup, NOT into sort dropdown
     doc.dispatchEvent('click', { target: overflowBtn });
     expect(list.querySelector(`#${CHAT_HEADER_MENU_ITEM_ID}`)).not.toBeNull();
+    expect(dropdown.classList.contains(CHAT_HEADER_MENU_POPUP_CLASS)).toBe(true);
     expect(sortList.querySelector(`#${CHAT_HEADER_MENU_ITEM_ID}`)).toBeNull();
 
     // Now YouTube reuses the same shared dropdown for a chat message's 3-dot menu
@@ -449,6 +451,7 @@ describe('chat header three-dot menu toggle', () => {
     doc.dispatchEvent('click', { target: msgMenuBtn });
     controller.syncOpenMenu();
     expect(list.querySelector(`#${CHAT_HEADER_MENU_ITEM_ID}`)).toBeNull();
+    expect(dropdown.classList.contains(CHAT_HEADER_MENU_POPUP_CLASS)).toBe(false);
 
     // Clicking Top Chat sort button must never inject into sortList
     doc.dispatchEvent('click', { target: sortBtn });
@@ -458,11 +461,55 @@ describe('chat header three-dot menu toggle', () => {
     controller.destroy();
   });
 
-  it('includes light/dark theme, checked switch state, focus-visible, and reduced-motion CSS', () => {
+  it('expands and clamps header overflow popup bounds so it stays inside the chat viewport', () => {
+    const { doc, win, body } = createMockDoc();
+    win.innerWidth = 360;
+    win.innerHeight = 480;
+
+    const { header, overflowBtn } = buildChatHeader(doc);
+    body.appendChild(header);
+
+    const { dropdown } = buildPolymerPopup(doc, overflowBtn);
+    dropdown.style.left = '200px';
+    dropdown.style.top = '48px';
+    dropdown.getBoundingClientRect = () => ({
+      left: 200,
+      top: 48,
+      right: 468,
+      bottom: 240,
+      width: 268,
+      height: 192,
+    });
+    body.appendChild(dropdown);
+
+    const controller = createChatHeaderMenuController({
+      doc,
+      win,
+      getEnabled: () => true,
+      onToggle: vi.fn(),
+    });
+    controller.start();
+
+    doc.dispatchEvent('click', { target: overflowBtn });
+
+    expect(dropdown.classList.contains(CHAT_HEADER_MENU_POPUP_CLASS)).toBe(true);
+    // 360 - 8 (margin) - 268 (width) = 84px so right edge never clips outside iframe
+    expect(dropdown.style.left).toBe('84px');
+    expect(dropdown.style.right).toBe('auto');
+
+    controller.destroy();
+    expect(dropdown.classList.contains(CHAT_HEADER_MENU_POPUP_CLASS)).toBe(false);
+  });
+
+  it('includes light/dark theme, popup sizing, checked switch state, focus-visible, and reduced-motion CSS', () => {
     const dir = dirname(fileURLToPath(import.meta.url));
     const css = readFileSync(resolve(dir, '../src/styles/chat-header-menu.css'), 'utf8');
 
     expect(css).toContain('html[dark]');
+    expect(css).toContain('.ytvc-header-menu-popup');
+    expect(css).toContain('min-width: min(268px, calc(100vw - 16px)) !important;');
+    expect(css).toContain('max-height: calc(100vh - 56px) !important;');
+    expect(css).toContain('min-height: 44px;');
     expect(css).toContain('.ytvc-header-menu-item:focus-visible');
     expect(css).toContain(".ytvc-header-menu-item[aria-checked='true']");
     expect(css).toContain('prefers-reduced-motion: reduce');

@@ -10,6 +10,7 @@ import chatHeaderMenuCss from '../styles/chat-header-menu.css?raw';
 
 export const CHAT_HEADER_MENU_STYLE_ID = 'ytvc-header-menu-styles';
 export const CHAT_HEADER_MENU_ITEM_ID = 'ytvc-header-menu-virtual-toggle';
+export const CHAT_HEADER_MENU_POPUP_CLASS = 'ytvc-header-menu-popup';
 
 const HEADER_SELECTOR = 'yt-live-chat-header-renderer';
 const SORT_MENU_SELECTOR = 'yt-sort-filter-sub-menu-renderer';
@@ -181,10 +182,12 @@ export function createChatHeaderMenuController({
 } = {}) {
   let started = false;
   let menuItemEl = null;
+  let activePopupEl = null;
   let popupObserver = null;
   let popupIdleTimerId = null;
   let retryTimers = [];
   let rafId = 0;
+  let positionRafId = 0;
   let seenOpenHeaderMenu = false;
   let lastTriggerKind = 'none'; // 'none' | 'header-overflow' | 'other'
   let lastTriggerAt = 0;
@@ -207,6 +210,10 @@ export function createChatHeaderMenuController({
       cancelAnimationFrame(rafId);
       rafId = 0;
     }
+    if (positionRafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(positionRafId);
+      positionRafId = 0;
+    }
   }
 
   function stopPopupWatch() {
@@ -222,9 +229,64 @@ export function createChatHeaderMenuController({
     seenOpenHeaderMenu = false;
   }
 
+  function clearActivePopupStyle() {
+    if (activePopupEl) {
+      activePopupEl.classList?.remove(CHAT_HEADER_MENU_POPUP_CLASS);
+      activePopupEl = null;
+    }
+  }
+
   function removeMenuItem() {
     if (menuItemEl && menuItemEl.isConnected) {
       menuItemEl.remove();
+    }
+    clearActivePopupStyle();
+  }
+
+  function adjustHeaderPopupPosition(popup) {
+    if (!popup || typeof popup.getBoundingClientRect !== 'function' || !popup.style) return;
+    const vw = win?.innerWidth || doc?.documentElement?.clientWidth || 0;
+    const vh = win?.innerHeight || doc?.documentElement?.clientHeight || 0;
+    if (vw <= 0 || vh <= 0) return;
+
+    const rect = popup.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+
+    const margin = 8;
+    const cs = typeof win?.getComputedStyle === 'function' ? win.getComputedStyle(popup) : null;
+
+    let deltaX = 0;
+    if (rect.right > vw - margin) {
+      deltaX = vw - margin - rect.right;
+    }
+    if (rect.left + deltaX < margin) {
+      deltaX = margin - rect.left;
+    }
+    if (Math.abs(deltaX) > 0.5) {
+      const parsedLeft = parseFloat(popup.style.left || cs?.left || '');
+      const baseLeft = Number.isFinite(parsedLeft) ? parsedLeft : rect.left;
+      const nextLeft = `${Math.round(baseLeft + deltaX)}px`;
+      if (popup.style.left !== nextLeft) {
+        popup.style.left = nextLeft;
+        popup.style.right = 'auto';
+      }
+    }
+
+    let deltaY = 0;
+    if (rect.bottom > vh - margin) {
+      deltaY = vh - margin - rect.bottom;
+    }
+    if (rect.top + deltaY < margin) {
+      deltaY = margin - rect.top;
+    }
+    if (Math.abs(deltaY) > 0.5) {
+      const parsedTop = parseFloat(popup.style.top || cs?.top || '');
+      const baseTop = Number.isFinite(parsedTop) ? parsedTop : rect.top;
+      const nextTop = `${Math.round(baseTop + deltaY)}px`;
+      if (popup.style.top !== nextTop) {
+        popup.style.top = nextTop;
+        popup.style.bottom = 'auto';
+      }
     }
   }
 
@@ -322,6 +384,7 @@ export function createChatHeaderMenuController({
     if (!doc) return false;
     const now = Date.now();
     const popups = collectPopupCandidates();
+    let activeHeaderPopup = null;
     let activeHeaderList = null;
 
     for (let i = 0; i < popups.length; i++) {
@@ -331,16 +394,27 @@ export function createChatHeaderMenuController({
       if (isPopupOwnedByHeaderOverflow(popup, lastTriggerKind, lastTriggerAt, now)) {
         const listEl = findMenuListContainer(popup);
         if (listEl && hasNativeMenuItems(listEl)) {
+          activeHeaderPopup = popup;
           activeHeaderList = listEl;
           break;
         }
-      } else if (menuItemEl && popup.contains?.(menuItemEl)) {
+      } else if (
+        (menuItemEl && popup.contains?.(menuItemEl)) ||
+        popup.classList?.contains(CHAT_HEADER_MENU_POPUP_CLASS)
+      ) {
+        popup.classList?.remove(CHAT_HEADER_MENU_POPUP_CLASS);
         removeMenuItem();
       }
     }
 
-    if (activeHeaderList) {
+    if (activeHeaderList && activeHeaderPopup) {
       ensureStyleInjected();
+      if (activePopupEl && activePopupEl !== activeHeaderPopup) {
+        activePopupEl.classList?.remove(CHAT_HEADER_MENU_POPUP_CLASS);
+      }
+      activePopupEl = activeHeaderPopup;
+      activeHeaderPopup.classList?.add(CHAT_HEADER_MENU_POPUP_CLASS);
+
       const item = buildMenuItem();
       if (
         item.parentElement !== activeHeaderList ||
@@ -349,11 +423,20 @@ export function createChatHeaderMenuController({
         activeHeaderList.appendChild(item);
       }
       syncMenuState();
+      adjustHeaderPopupPosition(activeHeaderPopup);
+      if (typeof requestAnimationFrame === 'function' && !positionRafId) {
+        positionRafId = requestAnimationFrame(() => {
+          positionRafId = 0;
+          if (activePopupEl && isElementVisible(activePopupEl, win)) {
+            adjustHeaderPopupPosition(activePopupEl);
+          }
+        });
+      }
       seenOpenHeaderMenu = true;
       return true;
     }
 
-    if (menuItemEl && menuItemEl.isConnected) {
+    if ((menuItemEl && menuItemEl.isConnected) || activePopupEl) {
       removeMenuItem();
     }
 
