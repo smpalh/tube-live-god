@@ -5,6 +5,52 @@
 import { createFlowIconSvg, el } from '../shared/dom.js';
 import { injectStyles } from '../styles/inject.js';
 
+export function isNativeSubPanel(panel) {
+  if (!panel || panel.classList?.contains('ytfc-settings-panel')) return false;
+  if (panel.classList?.contains('ytp-quality-menu')) return true;
+  if (panel.querySelector?.('.ytp-panel-header, .ytp-panel-back-button, .ytp-panel-title')) {
+    return true;
+  }
+  if (panel.querySelector?.('[role="menuitemradio"]')) return true;
+  return false;
+}
+
+export function isNativeMainSettingsPanel(panel) {
+  if (!panel || panel.classList?.contains('ytfc-settings-panel')) return false;
+  if (!panel.querySelector?.('.ytp-panel-menu')) return false;
+  if (isNativeSubPanel(panel)) return false;
+  return true;
+}
+
+function isElementHidden(node, win = typeof window !== 'undefined' ? window : null) {
+  if (!node) return true;
+  if (node.hidden || node.style?.display === 'none' || node.style?.visibility === 'hidden') {
+    return true;
+  }
+  if (win && typeof win.getComputedStyle === 'function') {
+    try {
+      const cs = win.getComputedStyle(node);
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return true;
+    } catch {
+      // ignore
+    }
+  }
+  return false;
+}
+
+function getNativePanels(menu) {
+  if (!menu || typeof menu.querySelectorAll !== 'function') return [];
+  return Array.from(menu.querySelectorAll('.ytp-panel')).filter(
+    (p) => !p.classList?.contains('ytfc-settings-panel'),
+  );
+}
+
+export function findMainSettingsPanel(menu, win = typeof window !== 'undefined' ? window : null) {
+  const mainPanels = getNativePanels(menu).filter((p) => isNativeMainSettingsPanel(p));
+  if (mainPanels.length === 0) return null;
+  return mainPanels.find((p) => !isElementHidden(p, win)) || mainPanels[0];
+}
+
 export function createPlayerUIController({
   isEmbed,
   getSettings,
@@ -27,6 +73,7 @@ export function createPlayerUIController({
   let settingsMenuEl = null;
   let isCustomPanelOpen = false;
   let savedMenuStyles = null;
+  let lastAdjustedHeight = 0;
 
   function updateControlIndicators() {
     const settings = getSettings();
@@ -222,27 +269,76 @@ export function createPlayerUIController({
     );
   }
 
-  function findMainSettingsPanel(menu) {
-    if (!menu) return null;
-    const panels = Array.from(menu.querySelectorAll('.ytp-panel:not(.ytfc-settings-panel)'));
-    if (panels.length === 0) return null;
+  function isSubPanelActiveOrTransitioning(menu, mainPanel) {
+    if (!menu) return false;
+    if (
+      menu.classList?.contains('ytp-panel-animate-forward') ||
+      menu.classList?.contains('ytp-panel-animate-back')
+    ) {
+      return true;
+    }
+    if (
+      mainPanel &&
+      (mainPanel.classList?.contains('ytp-panel-animate-forward') ||
+        mainPanel.classList?.contains('ytp-panel-animate-back'))
+    ) {
+      return true;
+    }
+    const nativePanels = getNativePanels(menu);
+    for (let i = 0; i < nativePanels.length; i++) {
+      const panel = nativePanels[i];
+      if (panel === mainPanel) continue;
+      if (!isElementHidden(panel, window)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
-    // Main menu panel has .ytp-panel-menu and NO .ytp-panel-header (sub-panels like Quality/Speed have a header)
-    const mainPanel = panels.find(
-      (p) => p.querySelector('.ytp-panel-menu') && !p.querySelector('.ytp-panel-header'),
-    );
-    if (mainPanel) return mainPanel;
+  function cleanupSubPanelInjections(menu) {
+    const nativePanels = getNativePanels(menu);
+    for (let i = 0; i < nativePanels.length; i++) {
+      const panel = nativePanels[i];
+      if (!isNativeSubPanel(panel)) continue;
+      const strayItems = panel.querySelectorAll?.('.ytfc-menu-item');
+      if (!strayItems) continue;
+      for (let j = 0; j < strayItems.length; j++) {
+        const stray = strayItems[j];
+        if (stray === gearMenuItem) {
+          gearMenuItem = null;
+          gearMenuValueEl = null;
+        }
+        stray.remove();
+      }
+    }
+  }
 
-    return panels.find((p) => p.querySelector('.ytp-panel-menu')) || null;
+  function detachClosedCustomPanels(menu) {
+    if (isCustomPanelOpen || !menu || typeof menu.querySelectorAll !== 'function') return;
+    const panels = menu.querySelectorAll('.ytfc-settings-panel');
+    for (let i = 0; i < panels.length; i++) {
+      panels[i].setAttribute('hidden', '');
+      panels[i].remove();
+    }
   }
 
   function openCustomSettingsPanel() {
-    if (!settingsMenuEl || !customPanelEl) return;
+    if (!settingsMenuEl) return;
     if (isCustomPanelOpen) return;
+    if (isElementHidden(settingsMenuEl, window)) return;
 
-    const panelHost = customPanelEl.parentElement || settingsMenuEl;
+    const mainPanel = findMainSettingsPanel(settingsMenuEl, window);
+    const panelHost =
+      mainPanel?.parentElement ||
+      settingsMenuEl.querySelector('.ytp-popup-content') ||
+      settingsMenuEl;
+
+    if (!customPanelEl) {
+      customPanelEl = settingsPanel.buildCustomSettingsPanel();
+    }
+
     const nativePanels = Array.from(panelHost.children).filter(
-      (c) => c !== customPanelEl && c.classList.contains('ytp-panel'),
+      (c) => c !== customPanelEl && c.classList?.contains('ytp-panel'),
     );
 
     savedMenuStyles = {
@@ -253,6 +349,10 @@ export function createPlayerUIController({
 
     for (const p of nativePanels) {
       p.style.display = 'none';
+    }
+
+    if (customPanelEl.parentElement !== panelHost) {
+      panelHost.appendChild(customPanelEl);
     }
 
     const playerHeight = getPlayerHeight();
@@ -270,14 +370,19 @@ export function createPlayerUIController({
 
   function adjustNativeMainMenuHeight(menu, mainPanel, panelMenu) {
     if (!menu || !mainPanel || !panelMenu || isCustomPanelOpen) return;
-    const menuHidden =
-      menu.style.display === 'none' || window.getComputedStyle(menu).display === 'none';
-    if (menuHidden) return;
+    if (isElementHidden(menu, window)) {
+      lastAdjustedHeight = 0;
+      return;
+    }
 
-    // Only expand when the main menu containing our injected item is the visible panel
+    // Only adjust height when the main menu containing our injected item is the sole active panel
     if (!panelMenu.querySelector('.ytfc-menu-item')) return;
-    if (mainPanel.querySelector('.ytp-panel-header')) return;
-    if (window.getComputedStyle(mainPanel).display === 'none') return;
+    if (!isNativeMainSettingsPanel(mainPanel)) return;
+    if (isElementHidden(mainPanel, window)) return;
+    if (isSubPanelActiveOrTransitioning(menu, mainPanel)) {
+      lastAdjustedHeight = 0;
+      return;
+    }
 
     const popupContent = menu.querySelector('.ytp-popup-content');
     // Sum actual visible menuitem heights instead of `panelMenu.scrollHeight + 16`:
@@ -296,80 +401,74 @@ export function createPlayerUIController({
       (parseFloat(panelMenuStyle.paddingTop) || 0) +
       (parseFloat(panelMenuStyle.paddingBottom) || 0);
     const neededH = Math.ceil(itemsTotalH + padV);
-    const currentH = mainPanel.clientHeight || parseFloat(menu.style.height) || 0;
     const playerHeight = getPlayerHeight();
     const availAllowedH = Math.max(120, (playerHeight || 500) - (isEmbed ? 56 : 88));
     const maxAllowedH = isEmbed ? availAllowedH : Math.max(200, availAllowedH);
+    const targetH = Math.min(neededH, maxAllowedH);
 
-    if (neededH > currentH + 2 && currentH < maxAllowedH) {
-      const nextH = Math.min(neededH, maxAllowedH);
-      if (Math.abs(nextH - currentH) <= 2) return;
-      menu.style.height = `${nextH}px`;
-      mainPanel.style.height = `${nextH}px`;
+    const menuH = menu.clientHeight || parseFloat(menu.style.height) || 0;
+    const panelH = mainPanel.clientHeight || parseFloat(mainPanel.style.height) || 0;
+    const popupInlineH =
+      popupContent && popupContent.style.height ? parseFloat(popupContent.style.height) || 0 : 0;
+    const positiveHeights = [menuH, panelH, popupInlineH].filter((h) => h > 0);
+    const minVisibleH = positiveHeights.length > 0 ? Math.min(...positiveHeights) : 0;
+
+    const needsExpand = targetH > minVisibleH + 2 && minVisibleH < maxAllowedH;
+    const wasPreviouslyExpanded =
+      lastAdjustedHeight > 0 &&
+      Math.abs((parseFloat(menu.style.height) || menuH) - lastAdjustedHeight) <= 2;
+    const needsShrink = wasPreviouslyExpanded && targetH < lastAdjustedHeight - 2;
+
+    if (needsExpand || needsShrink) {
+      menu.style.height = `${targetH}px`;
+      mainPanel.style.height = `${targetH}px`;
       if (popupContent && popupContent.style.height) {
-        popupContent.style.height = `${nextH}px`;
+        popupContent.style.height = `${targetH}px`;
       }
+      lastAdjustedHeight = targetH;
     }
   }
 
   function closeCustomSettingsPanel(menuWasClosed) {
-    if (!isCustomPanelOpen || !settingsMenuEl || !customPanelEl) return;
+    if (!isCustomPanelOpen || !settingsMenuEl) return;
 
-    customPanelEl.setAttribute('hidden', '');
+    isCustomPanelOpen = false;
+    lastAdjustedHeight = 0;
+
+    if (customPanelEl) {
+      customPanelEl.setAttribute('hidden', '');
+      customPanelEl.remove();
+    }
     settingsMenuEl.classList.remove('ytfc-custom-open');
     settingsMenuEl.style.removeProperty('--ytfc-menu-h');
 
     if (savedMenuStyles) {
       for (const item of savedMenuStyles.hiddenPanels) {
-        if (item.el && item.el.isConnected) {
+        if (item.el && item.el.style) {
           item.el.style.display = item.display;
         }
       }
-      if (!menuWasClosed) {
-        settingsMenuEl.style.width = savedMenuStyles.width;
-        settingsMenuEl.style.height = savedMenuStyles.height;
-      }
+      settingsMenuEl.style.width = savedMenuStyles.width;
+      settingsMenuEl.style.height = savedMenuStyles.height;
       savedMenuStyles = null;
     }
 
-    isCustomPanelOpen = false;
+    if (!menuWasClosed) {
+      const mainPanel = findMainSettingsPanel(settingsMenuEl, window);
+      const panelMenu = mainPanel?.querySelector('.ytp-panel-menu');
+      if (mainPanel && panelMenu) {
+        adjustNativeMainMenuHeight(settingsMenuEl, mainPanel, panelMenu);
+      }
+    }
   }
 
-  function ensureGearMenuIntegration() {
-    if (!getPlayerEl()) return;
-    const menu = findSettingsMenu();
-    if (!menu) return;
-
-    // If settingsMenuEl changed (e.g. SPA switch or lazy creation), reset observer
-    if (settingsMenuEl && settingsMenuEl !== menu) {
-      if (menuStateObserver) {
-        menuStateObserver.disconnect();
-        menuStateObserver = null;
-      }
-      isCustomPanelOpen = false;
-      savedMenuStyles = null;
+  function ensureGearMenuItemInPanel(panelMenu) {
+    const existingItems = panelMenu.querySelectorAll('.ytfc-menu-item');
+    const existingItem = existingItems[0] || null;
+    for (let i = 1; i < existingItems.length; i++) {
+      existingItems[i].remove();
     }
-    settingsMenuEl = menu;
-
-    const mainPanel = findMainSettingsPanel(menu);
-    if (!mainPanel) return;
-
-    const panelMenu = mainPanel.querySelector('.ytp-panel-menu');
-    if (!panelMenu) return;
-
-    const panelHost = mainPanel.parentElement || menu;
-
-    // Ensure our custom panel exists alongside native .ytp-panel elements
-    const existingCustom = panelHost.querySelector('.ytfc-settings-panel');
-    if (!existingCustom) {
-      customPanelEl = settingsPanel.buildCustomSettingsPanel();
-      panelHost.appendChild(customPanelEl);
-    } else {
-      customPanelEl = existingCustom;
-    }
-
-    // Ensure our menu item exists in the main gear menu (right alongside Quality / Playback speed)
-    if (!panelMenu.querySelector('.ytfc-menu-item')) {
+    if (!existingItem) {
       const valueEl = el('div', {
         className: 'ytp-menuitem-content',
         textContent: getSettings().enabled ? 'ON' : 'OFF',
@@ -406,40 +505,83 @@ export function createPlayerUIController({
       gearMenuItem = item;
       gearMenuValueEl = valueEl;
     } else {
-      gearMenuItem = panelMenu.querySelector('.ytfc-menu-item');
-      gearMenuValueEl = gearMenuItem.querySelector('.ytp-menuitem-content');
+      if (panelMenu.lastElementChild !== existingItem) {
+        panelMenu.appendChild(existingItem);
+      }
+      gearMenuItem = existingItem;
+      gearMenuValueEl = existingItem.querySelector('.ytp-menuitem-content');
     }
+  }
+
+  function ensureGearMenuIntegration() {
+    if (!getPlayerEl()) return;
+    const menu = findSettingsMenu();
+    if (!menu) return;
+
+    // If settingsMenuEl changed (e.g. SPA switch or lazy creation), reset observer
+    if (settingsMenuEl && settingsMenuEl !== menu) {
+      if (menuStateObserver) {
+        menuStateObserver.disconnect();
+        menuStateObserver = null;
+      }
+      if (isCustomPanelOpen) {
+        closeCustomSettingsPanel(true);
+      }
+      savedMenuStyles = null;
+      lastAdjustedHeight = 0;
+    }
+    settingsMenuEl = menu;
 
     // Watch for settings menu open/close so we restore native state and keep height unclipped
     if (!menuStateObserver) {
       let menuCheckScheduled = false;
-      menuStateObserver = new MutationObserver(() => {
+      menuStateObserver = new MutationObserver((records) => {
         if (!settingsMenuEl || menuCheckScheduled) return;
         // Fast-path exit when settings menu is closed (avoids rAF & getComputedStyle)
         if (settingsMenuEl.style.display === 'none') {
+          lastAdjustedHeight = 0;
           if (isCustomPanelOpen) {
             closeCustomSettingsPanel(true);
           }
           return;
         }
+        if (isCustomPanelOpen) {
+          const touchedMenuRoot =
+            Array.isArray(records) && records.some((r) => r.target === settingsMenuEl);
+          if (!touchedMenuRoot) return;
+        }
         menuCheckScheduled = true;
         requestAnimationFrame(() => {
           menuCheckScheduled = false;
           if (!settingsMenuEl) return;
-          const hidden =
-            settingsMenuEl.style.display === 'none' ||
-            window.getComputedStyle(settingsMenuEl).display === 'none';
-          if (hidden && isCustomPanelOpen) {
-            closeCustomSettingsPanel(true);
-          } else if (!hidden) {
-            const activeMainPanel = findMainSettingsPanel(settingsMenuEl);
-            const activePanelMenu = activeMainPanel?.querySelector('.ytp-panel-menu');
-            if (activePanelMenu && !activePanelMenu.querySelector('.ytfc-menu-item')) {
-              ensureGearMenuIntegration();
-            } else {
-              adjustNativeMainMenuHeight(settingsMenuEl, activeMainPanel, activePanelMenu);
+          const hidden = isElementHidden(settingsMenuEl, window);
+          if (hidden) {
+            lastAdjustedHeight = 0;
+            if (isCustomPanelOpen) {
+              closeCustomSettingsPanel(true);
             }
+            return;
           }
+          if (isCustomPanelOpen) return;
+
+          cleanupSubPanelInjections(settingsMenuEl);
+          detachClosedCustomPanels(settingsMenuEl);
+
+          const activeMainPanel = findMainSettingsPanel(settingsMenuEl, window);
+          if (!activeMainPanel) {
+            lastAdjustedHeight = 0;
+            return;
+          }
+          if (isSubPanelActiveOrTransitioning(settingsMenuEl, activeMainPanel)) {
+            lastAdjustedHeight = 0;
+            return;
+          }
+          const activePanelMenu = activeMainPanel.querySelector('.ytp-panel-menu');
+          if (!activePanelMenu) return;
+
+          ensureGearMenuItemInPanel(activePanelMenu);
+          updateControlIndicators();
+          adjustNativeMainMenuHeight(settingsMenuEl, activeMainPanel, activePanelMenu);
         });
       });
       menuStateObserver.observe(menu, {
@@ -450,6 +592,21 @@ export function createPlayerUIController({
       });
     }
 
+    if (isCustomPanelOpen) return;
+
+    cleanupSubPanelInjections(menu);
+    detachClosedCustomPanels(menu);
+
+    const mainPanel = findMainSettingsPanel(menu, window);
+    if (!mainPanel) {
+      lastAdjustedHeight = 0;
+      return;
+    }
+
+    const panelMenu = mainPanel.querySelector('.ytp-panel-menu');
+    if (!panelMenu) return;
+
+    ensureGearMenuItemInPanel(panelMenu);
     adjustNativeMainMenuHeight(menu, mainPanel, panelMenu);
     updateControlIndicators();
   }
@@ -600,8 +757,15 @@ export function createPlayerUIController({
       menuStateObserver.disconnect();
       menuStateObserver = null;
     }
+    if (isCustomPanelOpen) {
+      closeCustomSettingsPanel(true);
+    } else if (customPanelEl && customPanelEl.isConnected) {
+      customPanelEl.remove();
+    }
+    settingsMenuEl = null;
     isCustomPanelOpen = false;
     savedMenuStyles = null;
+    lastAdjustedHeight = 0;
   }
 
   function handleResize() {
@@ -647,6 +811,10 @@ export function createPlayerUIController({
       embedModalEl.remove();
       embedModalEl = null;
     }
+    if (customPanelEl) {
+      customPanelEl.remove();
+      customPanelEl = null;
+    }
     barToggleBtn = null;
     gearMenuItem = null;
     gearMenuValueEl = null;
@@ -654,6 +822,7 @@ export function createPlayerUIController({
     settingsMenuEl = null;
     isCustomPanelOpen = false;
     savedMenuStyles = null;
+    lastAdjustedHeight = 0;
   }
 
   return {

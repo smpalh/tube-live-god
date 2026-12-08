@@ -1444,14 +1444,55 @@ export function createVirtualChatController({
     }
   }
 
-  function handleSeek(phase = 'seeking') {
+  function handleSeek(phase = 'seeking', targetTimeMs = null) {
     // Only clear buffers when the seek starts; do NOT wipe freshly-fetched seek chunks on 'seeked'
     if (phase === 'seeked') {
+      if (Number.isFinite(targetTimeMs)) {
+        clockBaseVideoMs = targetTimeMs;
+        clockBasePerfMs = performance.now();
+        hasPlaybackSync = true;
+      }
       if (!clockPaused && replayCursor < replayQueue.length) {
         drainReplayQueue();
       }
       return;
     }
+
+    if (Number.isFinite(targetTimeMs) && hasPlaybackSync) {
+      const curMs = getCurrentReplayTimeMs();
+      // 1. In-place micro-seek (e.g. MSE quality/resolution switch): keep buffered replay queue & chat intact
+      if (Math.abs(targetTimeMs - curMs) <= 2500) {
+        return;
+      }
+      // 2. Forward seek within already-buffered replay queue: YouTube won't re-fetch this chunk,
+      //    so preserve future queued messages and advance the cursor cleanly to the new timestamp.
+      const lastQueuedOffsetMs =
+        replayQueue.length > replayCursor
+          ? replayQueue[replayQueue.length - 1].offsetMs
+          : -Infinity;
+      if (targetTimeMs > curMs && targetTimeMs <= lastQueuedOffsetMs) {
+        stopReplayTimer();
+        clockBaseVideoMs = targetTimeMs;
+        clockBasePerfMs = performance.now();
+        const skippedItems = [];
+        while (
+          replayCursor < replayQueue.length &&
+          replayQueue[replayCursor].offsetMs <= targetTimeMs + 180
+        ) {
+          skippedItems.push(replayQueue[replayCursor].item);
+          replayCursor++;
+        }
+        if (skippedItems.length > 0) {
+          enqueuePendingAdds(skippedItems);
+          scheduleRender();
+        }
+        if (!clockPaused && replayCursor < replayQueue.length) {
+          drainReplayQueue();
+        }
+        return;
+      }
+    }
+
     stopReplayTimer();
     replayQueue = [];
     replayCursor = 0;

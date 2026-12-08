@@ -14,6 +14,7 @@ import { installCpuTamer } from '../src/optimizer/cpu-tamer.js';
 import { installRenderLiteOptimizer } from '../src/optimizer/engine-tamer.js';
 import { installResourceLocksUnholder } from '../src/optimizer/resource-locks.js';
 import { createMetricsCache } from '../src/player/metrics-cache.js';
+import { isInPlaceMicroSeek } from '../src/player/player-frame.js';
 import {
   loadSettings,
   sanitizeSettings,
@@ -633,6 +634,89 @@ describe('virtual chat replay scheduler', () => {
       replayAdds: [],
     });
     expect(flowed.map((m) => m.runs[0].v)).toEqual(['hello10', 'afterSeek', 'duringPause', 'once']);
+
+    vc.destroy();
+  });
+
+  it('detects MSE resolution-switch micro-seeks vs real timeline seeks', () => {
+    const snap = { timeSec: 600.2, perfMs: 10000, rate: 1, paused: false };
+    // In-place quality switch (0.2s delta) -> micro-seek
+    expect(isInPlaceMicroSeek(600.4, snap, 10200)).toBe(true);
+    // Quality switch after 5s buffering stall at the same video time -> micro-seek
+    expect(isInPlaceMicroSeek(600.2, snap, 15000)).toBe(true);
+    // 2x playback speed quality switch after 1.5s -> expected 603.2s -> micro-seek
+    expect(
+      isInPlaceMicroSeek(603.2, { timeSec: 600.2, perfMs: 10000, rate: 2, paused: false }, 11500),
+    ).toBe(true);
+    // Genuine -5s / +5s / large seeks -> NOT micro-seek
+    expect(isInPlaceMicroSeek(595.0, snap, 10200)).toBe(false);
+    expect(isInPlaceMicroSeek(605.5, snap, 10200)).toBe(false);
+    expect(isInPlaceMicroSeek(900.0, snap, 10200)).toBe(false);
+    expect(isInPlaceMicroSeek(600.2, null, 10200)).toBe(false);
+  });
+
+  it('preserves buffered replay chat on resolution-switch micro-seek and in-buffer forward seek', () => {
+    const flowed = [];
+    const mockDoc = {
+      readyState: 'complete',
+      hidden: false,
+      documentElement: { classList: { add() {}, remove() {} } },
+      addEventListener() {},
+      removeEventListener() {},
+      getElementById: () => null,
+    };
+
+    const vc = createVirtualChatController({
+      doc: mockDoc,
+      onFlowMessages: (batch) => flowed.push(...batch),
+    });
+
+    vc.syncPlaybackClock({ currentTimeMs: 10000, playbackRate: 1, paused: false });
+    vc.handleInterceptedPayload({
+      source: 'get_live_chat_replay',
+      isInitial: false,
+      adds: [],
+      replayAdds: [
+        {
+          offsetMs: 12000,
+          item: {
+            id: 'r-12',
+            kind: 'normal',
+            flowMsg: { kind: 'normal', runs: [{ t: 'text', v: 'msg12' }] },
+          },
+        },
+        {
+          offsetMs: 20000,
+          item: {
+            id: 'r-20',
+            kind: 'normal',
+            flowMsg: { kind: 'normal', runs: [{ t: 'text', v: 'msg20' }] },
+          },
+        },
+        {
+          offsetMs: 30000,
+          item: {
+            id: 'r-30',
+            kind: 'normal',
+            flowMsg: { kind: 'normal', runs: [{ t: 'text', v: 'msg30' }] },
+          },
+        },
+      ],
+    });
+
+    // 1. In-place micro-seek (e.g. resolution change at 10.2s) MUST NOT wipe buffered replayQueue
+    vc.handleSeek('seeking', 10200);
+    vc.handleSeek('seeked', 10200);
+
+    // Playback reaches 12.1s -> msg12 still arrives with zero gap!
+    vc.syncPlaybackClock({ currentTimeMs: 12100, playbackRate: 1, paused: false });
+    expect(flowed.map((m) => m.runs[0].v)).toEqual(['msg12']);
+
+    // 2. Small forward seek (+10s -> 22s) inside buffered range [12s..30s] preserves msg30
+    vc.handleSeek('seeking', 22000);
+    vc.handleSeek('seeked', 22000);
+    vc.syncPlaybackClock({ currentTimeMs: 30100, playbackRate: 1, paused: false });
+    expect(flowed.map((m) => m.runs[0].v)).toEqual(['msg12', 'msg30']);
 
     vc.destroy();
   });

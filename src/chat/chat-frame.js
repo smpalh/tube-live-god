@@ -160,7 +160,7 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
             return;
           }
           if (data.type === 'CHAT_SEEK') {
-            virtualChat.handleSeek(data.phase);
+            virtualChat.handleSeek(data.phase, data.currentTimeMs);
             return;
           }
           if (data.type === 'CHAT_PLAYBACK_SYNC') {

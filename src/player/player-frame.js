@@ -22,6 +22,33 @@ import { createSettingsPanelController } from './settings-panel.js';
 import { createTheaterHeaderController } from './theater-header.js';
 import { createWatchChatMonitor, isLiveChatIframeActive } from './watch-chat-state.js';
 
+const MICRO_SEEK_TOLERANCE_SEC = 2.5;
+const MICRO_SEEK_EXTRAPOLATION_MAX_MS = 3000;
+
+/**
+ * Returns true when a `<video>` `seeking` event targets essentially the same playback
+ * position as the ongoing stream (e.g. YouTube MSE resolution/quality switch or buffer
+ * flush), so Flow Chat & Virtual Chat do not wipe buffered replay messages.
+ */
+export function isInPlaceMicroSeek(targetSec, snapshot, nowMs = performance.now()) {
+  if (!Number.isFinite(targetSec) || !snapshot || !Number.isFinite(snapshot.timeSec)) {
+    return false;
+  }
+  if (Math.abs(targetSec - snapshot.timeSec) < MICRO_SEEK_TOLERANCE_SEC) {
+    return true;
+  }
+  if (snapshot.paused) {
+    return false;
+  }
+  const elapsedMs = Math.max(0, nowMs - snapshot.perfMs);
+  if (elapsedMs > MICRO_SEEK_EXTRAPOLATION_MAX_MS) {
+    return false;
+  }
+  const rate = Number.isFinite(snapshot.rate) && snapshot.rate > 0 ? snapshot.rate : 1;
+  const expectedSec = snapshot.timeSec + (elapsedMs / 1000) * rate;
+  return Math.abs(targetSec - expectedSec) < MICRO_SEEK_TOLERANCE_SEC;
+}
+
 export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = null } = {}) {
   let settings = loadSettings();
   // In Holodex embeds (including Multiview), default to OFF and keep ON/OFF independent per iframe window
@@ -47,6 +74,8 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
   let chatFrameIsReplay = null;
   let lastSentChatActive = null;
   let lastPlaybackSyncPerf = 0;
+  let lastPlaybackSnapshot = null;
+  let suppressedCurrentSeek = false;
   let overlayStyleCache = null;
   const seenFlowMsgIds = createGenerationalSet(10000);
 
@@ -449,16 +478,16 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     }
   }
 
-  function notifyChatFrameSeek(phase) {
+  function notifyChatFrameSeek(phase, currentTimeMs = null) {
     if (isEmbed) {
-      directChatClient.handleSeek(phase);
+      directChatClient.handleSeek(phase, currentTimeMs);
       return;
     }
     if (watchChatMonitor?.isFallbackActive()) {
-      directChatClient.handleSeek(phase);
+      directChatClient.handleSeek(phase, currentTimeMs);
     }
     // Always forward seek to iframe#chatframe too if still mounted (keeps hidden chat panel in sync)
-    postToChatFrame({ type: 'CHAT_SEEK', phase });
+    postToChatFrame({ type: 'CHAT_SEEK', phase, currentTimeMs });
   }
 
   function onEmbedVideoMetaChange() {
@@ -508,13 +537,30 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     }
   }
 
+  function recordVideoPlaybackSnapshot() {
+    if (!videoEl) {
+      lastPlaybackSnapshot = null;
+      return;
+    }
+    const timeSec = Number(videoEl.currentTime);
+    if (!Number.isFinite(timeSec)) return;
+    lastPlaybackSnapshot = {
+      timeSec,
+      perfMs: performance.now(),
+      rate: Number(videoEl.playbackRate) || 1,
+      paused: Boolean(videoEl.paused || videoEl.ended),
+    };
+  }
+
   function onVideoPause() {
+    recordVideoPlaybackSnapshot();
     danmaku.syncPlaybackState();
     syncChatFrameState();
     postPlaybackSync(true);
   }
 
   function onVideoPlay() {
+    recordVideoPlaybackSnapshot();
     danmaku.syncPlaybackState();
     syncChatFrameState();
     postPlaybackSync(true);
@@ -529,26 +575,44 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
   }
 
   function onVideoRateChange() {
+    recordVideoPlaybackSnapshot();
     danmaku.syncPlaybackState();
     postPlaybackSync(true);
   }
 
   function onVideoTimeUpdate() {
+    recordVideoPlaybackSnapshot();
     postPlaybackSync(false);
   }
 
   function onVideoSeeking() {
+    const targetSec = videoEl ? Number(videoEl.currentTime) : NaN;
+    if (isInPlaceMicroSeek(targetSec, lastPlaybackSnapshot, performance.now())) {
+      // YouTube MSE quality/resolution switches fire an in-place `seeking` event at the
+      // same timestamp without re-fetching `/live_chat_replay`; preserve active chat & queue.
+      suppressedCurrentSeek = true;
+      return;
+    }
+    suppressedCurrentSeek = false;
     seenFlowMsgIds.clear();
     danmaku.clearAllComments();
     // Suppress replay chat dump for a short window after seek
     danmaku.suppressFor(450);
-    notifyChatFrameSeek('seeking');
+    const targetTimeMs = Number.isFinite(targetSec) ? Math.round(targetSec * 1000) : null;
+    notifyChatFrameSeek('seeking', targetTimeMs);
   }
 
   function onVideoSeeked() {
+    const targetSec = videoEl ? Number(videoEl.currentTime) : NaN;
+    const wasSuppressed = suppressedCurrentSeek;
+    suppressedCurrentSeek = false;
+    recordVideoPlaybackSnapshot();
     danmaku.syncPlaybackState();
     syncChatFrameState();
-    notifyChatFrameSeek('seeked');
+    if (!wasSuppressed) {
+      const targetTimeMs = Number.isFinite(targetSec) ? Math.round(targetSec * 1000) : null;
+      notifyChatFrameSeek('seeked', targetTimeMs);
+    }
     postPlaybackSync(true);
   }
 
@@ -570,6 +634,8 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       }
     }
     videoEl = video;
+    lastPlaybackSnapshot = null;
+    suppressedCurrentSeek = false;
     if (!videoEl) return;
 
     videoEl.addEventListener('pause', onVideoPause);
@@ -585,6 +651,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       videoEl.addEventListener('loadedmetadata', onEmbedVideoMetaChange);
       videoEl.addEventListener('durationchange', onEmbedVideoMetaChange);
     }
+    recordVideoPlaybackSnapshot();
     danmaku.syncPlaybackState();
     syncChatFrameState();
     postPlaybackSync(true);
@@ -877,6 +944,8 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     danmaku.clearAllComments();
     chatFrameWindow = null;
     lastSentChatActive = null;
+    lastPlaybackSnapshot = null;
+    suppressedCurrentSeek = false;
     danmaku.suppressFor(800);
     if (isWatchLikePage()) {
       injectStyles();
