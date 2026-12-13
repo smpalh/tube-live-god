@@ -5,6 +5,7 @@
 export const STORAGE_KEY = 'ytfc_settings_v1';
 export const MSG_FLAG = '__ytFlowChat';
 export const MAX_CONCURRENT_COMMENTS = 120;
+export const LOW_CPU_COMMENT_LIMIT = 36;
 export const BATCH_FLUSH_INTERVAL_MS = 180;
 export const EMBED_SLICE_INTERVAL_MS = 480;
 export const MAX_WAAPI_DELAY_MS = 600;
@@ -92,8 +93,8 @@ export const AREA_PRESETS = [
 
 export const DEFAULT_SETTINGS = Object.freeze({
   enabled: true,
-  showSuperChat: true,
-  showMembership: true,
+  showSuperChat: false,
+  showMembership: false,
   fontPreset: 'gothic',
   customFont: '',
   sizeMode: 'auto', // 'auto' | 'fixed'
@@ -107,6 +108,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   displayArea: 100, // 35..100 %
   // Lightweighting Optimizer Settings
   optVirtualChat: true, // Replace Polymer /live_chat list with lightweight DOM list + direct Flow Chat bridge
+  optLowCpu: true, // Limit simultaneous overlay animations on busy streams
   optCpuTamer: true, // Coalesce timers via requestAnimationFrame & throttle background tabs
   optResourceLocks: true, // Release Web Locks & auto-close idle IndexedDB handles in background tabs
   optRenderLite: true, // Disable Ambient Mode canvas, rolling counters, offscreen layout/paint & bg animations

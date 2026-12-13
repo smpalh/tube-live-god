@@ -71,6 +71,7 @@ export function createMetricsCache() {
       bucket = {
         widthCache: createGenerationalMap(MAX_WIDTH_CACHE),
         textCache: createGenerationalMap(MAX_TEXT_FRAGMENT_CACHE),
+        badgeCache: createGenerationalMap(256),
       };
       fontBuckets.set(fontKey, bucket);
     }
@@ -159,8 +160,14 @@ export function createMetricsCache() {
     }
     if (badgeLabel) {
       const badgePx = Math.max(10, Math.round(fontPx * 0.84));
-      setMeasureFont(`800 ${badgePx}px ${fontFamily}`);
-      totalW += measureCtx.measureText(badgeLabel).width + badgePx * 0.84;
+      // Amounts and membership labels repeat even when the message body changes.
+      let badgeWidth = bucket.badgeCache.get(badgeLabel);
+      if (badgeWidth === undefined) {
+        setMeasureFont(`800 ${badgePx}px ${fontFamily}`);
+        badgeWidth = measureCtx.measureText(badgeLabel).width + badgePx * 0.84;
+        bucket.badgeCache.set(badgeLabel, badgeWidth);
+      }
+      totalW += badgeWidth;
       itemCount++;
     }
 

@@ -13,7 +13,7 @@ import {
   saveSettings,
   writeVirtualChatModeHint,
 } from '../shared/settings.js';
-import { createGenerationalSet, extractVideoIdFromUrl } from '../shared/utils.js';
+import { createGenerationalSet, extractVideoIdFromUrl, isWatchPagePath } from '../shared/utils.js';
 import { injectStyles } from '../styles/inject.js';
 import { createDanmakuEngine } from './danmaku-engine.js';
 import { createMetricsCache } from './metrics-cache.js';
@@ -275,6 +275,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     applyOverlayStyles();
     theaterHeader?.sync();
     playerUI.updateControlIndicators();
+    danmaku.enforceCommentLimit();
     if (!settings.enabled) {
       danmaku.clearAllComments();
     } else {
@@ -303,13 +304,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     if (isEmbed) {
       return p.startsWith('/embed/');
     }
-    return (
-      p === '/watch' ||
-      p.startsWith('/watch/') ||
-      p === '/live' ||
-      p.startsWith('/live/') ||
-      p.endsWith('/live')
-    );
+    return isWatchPagePath(p);
   }
 
   function isChatIngestionActive() {
@@ -915,6 +910,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       applyOverlayStyles();
       theaterHeader?.sync();
       playerUI.updateControlIndicators();
+      danmaku.enforceCommentLimit();
       if (!settings.enabled) {
         danmaku.clearAllComments();
       } else {

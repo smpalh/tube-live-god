@@ -87,6 +87,16 @@ export function createGenerationalSet(maxEntries) {
   };
 }
 
+export function isWatchPagePath(path) {
+  return (
+    path === '/watch' ||
+    path.startsWith('/watch/') ||
+    path === '/live' ||
+    path.startsWith('/live/') ||
+    path.endsWith('/live')
+  );
+}
+
 export function isHolodexOriginUrl(raw) {
   if (!raw || typeof raw !== 'string') return false;
   try {

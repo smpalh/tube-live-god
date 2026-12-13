@@ -88,6 +88,9 @@ export function createSettingsPanelController({
     panelRefs.optVirtualChatSwitch.setAttribute('aria-checked', String(settings.optVirtualChat));
     panelRefs.optVirtualChatVal.textContent = settings.optVirtualChat ? 'ON' : 'OFF';
 
+    panelRefs.optLowCpuSwitch.setAttribute('aria-checked', String(settings.optLowCpu));
+    panelRefs.optLowCpuVal.textContent = settings.optLowCpu ? 'ON' : 'OFF';
+
     panelRefs.optCpuTamerSwitch.setAttribute('aria-checked', String(settings.optCpuTamer));
     panelRefs.optCpuTamerVal.textContent = settings.optCpuTamer ? 'ON' : 'OFF';
 
@@ -557,20 +560,25 @@ export function createSettingsPanelController({
       '軽量独自チャット',
       'Polymer チャット描画を停止し、軽量な独自 DOM リストへ置換＋弾幕へ直接連携します（切替時にチャット欄のみ自動で切り替わります）。',
     );
+    const optLowCpu = buildOptimizerSwitchRow(
+      'optLowCpu',
+      '低 CPU モード',
+      '動画上に同時に流すコメントを最大36件に抑えます。通常コメントを優先し、スパチャやメンバーシップは表示を有効にした場合も空き枠だけに流します。',
+    );
     const optCpuTamer = buildOptimizerSwitchRow(
       'optCpuTamer',
       'CPU タイマー最適化',
-      'YouTube 全体の setTimeout / setInterval を描画フレーム（rAF）へ統合し、バックグラウンドタブの負荷を大幅に抑制します。',
+      'チャット画面のタイマーをまとめ、背景タブでの実行頻度を抑えます。',
     );
     const optResourceLocks = buildOptimizerSwitchRow(
       'optResourceLocks',
       'リソースロック解除',
-      'Web Locks の保持を回避し、非アクティブ時に待機 IndexedDB を閉じてブラウザのタブスリープを有効化します。',
+      'チャット画面で Web Locks の保持を避け、非表示時に未使用の IndexedDB 接続を閉じます。',
     );
     const optRenderLite = buildOptimizerSwitchRow(
       'optRenderLite',
       '描画・メモリ軽量化',
-      'アンビエント（背景発光）描画停止・画面外コメント/関連動画の遅延描画・視聴者数アニメ停止・背景タブのアニメ凍結を行います。',
+      '視聴中の関連動画プレビューを一時停止し、背景発光や視聴者数のアニメーションを抑えます。画面外のコメントや関連動画は描画を遅らせます。',
     );
     const optDisableTicker = buildOptimizerSwitchRow(
       'optDisableTicker',
@@ -983,6 +991,7 @@ export function createSettingsPanelController({
         updateSettings(
           {
             optVirtualChat: true,
+            optLowCpu: true,
             optCpuTamer: true,
             optResourceLocks: true,
             optRenderLite: true,
@@ -1001,6 +1010,7 @@ export function createSettingsPanelController({
         updateSettings(
           {
             optVirtualChat: false,
+            optLowCpu: false,
             optCpuTamer: false,
             optResourceLocks: false,
             optRenderLite: false,
@@ -1014,7 +1024,7 @@ export function createSettingsPanelController({
     const optNote = el('div', {
       className: 'ytfc-opt-note',
       textContent:
-        '※ 軽量化エンジンは YouTube 全体（視聴・チャット・背景タブ・Holodex 埋め込み）に適用されます。バーチャルチャット切替時はチャット欄のみ自動で再読込します（動画再生は中断されません）。',
+        '視聴履歴の送信は YouTube に任せます。再生ページのタイマーやデータベース接続は変更しません。',
     });
 
     const flowPane = el('div', { className: 'ytfc-tab-pane', role: 'tabpanel' }, [
@@ -1058,6 +1068,7 @@ export function createSettingsPanelController({
     ]);
 
     const optPane = el('div', { className: 'ytfc-tab-pane', role: 'tabpanel', hidden: '' }, [
+      optLowCpu.row,
       optVirtualChat.row,
       optDisableTicker.row,
       optCpuTamer.row,
@@ -1181,6 +1192,8 @@ export function createSettingsPanelController({
       areaSelect,
       optVirtualChatSwitch: optVirtualChat.switchEl,
       optVirtualChatVal: optVirtualChat.valEl,
+      optLowCpuSwitch: optLowCpu.switchEl,
+      optLowCpuVal: optLowCpu.valEl,
       optCpuTamerSwitch: optCpuTamer.switchEl,
       optCpuTamerVal: optCpuTamer.valEl,
       optResourceLocksSwitch: optResourceLocks.switchEl,

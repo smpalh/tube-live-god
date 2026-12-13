@@ -4,7 +4,7 @@
 // @namespace    https://github.com/youtube-flow-chat
 // @version      {{VERSION}}
 // @description  Unified YouTube Live performance optimizer (virtual-scroll lightweight chat, rAF timer tamer, resource lock unholder, render/memory optimization) and Niconico-style flowing chat with Holodex embed support.
-// @description:ja YouTube Live の軽量化（バーチャルスクロール独自チャット・rAF タイマー統合・リソースロック解除・描画/メモリ最適化）とニコニコ風コメント流しを1本に統合します。Holodex 埋め込み対応。
+// @description:ja 通常コメントを優先して動画上に流し、関連動画プレビューやチャットの描画負荷を抑えます。視聴履歴の送信は YouTube に任せます。Holodex 埋め込み対応。
 // @author       youtube-flow-chat
 // @match        https://www.youtube.com/*
 // @match        https://*.youtube.com/live_chat*
