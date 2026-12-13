@@ -73,15 +73,22 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
   }
 
   function processLiveChatContainer(container, source, isInitial) {
-    if (!container || !Array.isArray(container.actions)) return false;
+    if (!container || !Array.isArray(container.actions) || (!isEnabled && !shouldStripTicker))
+      return false;
     const extracted = extractAndStripChatActions(container.actions, {
       stripForPolymer: isEnabled,
       stripTicker: shouldStripTicker,
     });
-    if (isEnabled || shouldStripTicker) {
-      // Mutate in-place so the array remains in the page realm (safe across sandbox boundaries)
-      container.actions.splice(0, container.actions.length, ...extracted.remainingActions);
+    const kept = extracted.remainingActions;
+    // Preserve the original Response (including URL and headers) when there is
+    // nothing to strip, e.g. a native chat update without a ticker.
+    if (
+      kept.length === container.actions.length &&
+      kept.every((action, i) => action === container.actions[i])
+    ) {
+      return false;
     }
+    container.actions.splice(0, container.actions.length, ...kept);
     emitPayload({
       source,
       isInitial,

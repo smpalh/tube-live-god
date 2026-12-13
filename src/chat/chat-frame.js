@@ -7,6 +7,7 @@ import {
   loadSettings,
   sanitizeSettings,
   saveSettings,
+  shouldShowFlowMessage,
   writeVirtualChatModeHint,
 } from '../shared/settings.js';
 import { clamp } from '../shared/utils.js';
@@ -112,7 +113,6 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
       canBridgeToParent && settingsEnabled && parentActive && !frameHidden;
 
     function sendVirtualBatchToParent(batch) {
-      if (!shouldSendFlow() || !batch || batch.length === 0) return;
       try {
         window.parent.postMessage(
           {
@@ -131,6 +131,7 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
       doc: document,
       designSettings: startSettings,
       onFlowMessages: sendVirtualBatchToParent,
+      shouldSendFlow,
     });
     activeVirtualChat = virtualChat;
 
@@ -169,11 +170,9 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
             return;
           }
           if (data.type === 'CHAT_DESIGN_SYNC' && data.settings) {
-            virtualChat.applyDesignSettings(sanitizeSettings(data.settings));
-            return;
-          }
-          if (data.type === 'CHAT_DESIGN_SYNC' && data.settings) {
-            syncChatScrollbarClass(sanitizeSettings(data.settings).hideScrollbar);
+            const next = sanitizeSettings(data.settings);
+            settingsEnabled = next.enabled;
+            virtualChat.applyDesignSettings(next);
             return;
           }
           if (data.type === 'CHAT_RELOAD_FOR_MODE') {
@@ -260,7 +259,7 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
   let ignoredInitialBurst = false;
 
   // Power-saving active gate: suspend all DOM observers when disabled, hidden, or video paused
-  let settingsEnabled = loadSettings().enabled;
+  let flowSettings = startSettings;
   let parentActive = true;
   let frameHidden = document.hidden;
   let isObserving = false;
@@ -274,7 +273,7 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
   let scanTimerId = null;
 
   function shouldObserve() {
-    return settingsEnabled && parentActive && !frameHidden;
+    return flowSettings.enabled && parentActive && !frameHidden;
   }
 
   function isSeenId(id) {
@@ -406,7 +405,7 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
         mode === 'boost'
           ? parseBoostEntry(entry.node, dedupeHelpers)
           : parseStandardEntry(entry.node, dedupeHelpers);
-      if (parsed) {
+      if (parsed && shouldShowFlowMessage(parsed.kind, flowSettings)) {
         parsed.delayMs = clamp(Math.round(entry.arrivedAt - baseTime), 0, BATCH_FLUSH_INTERVAL_MS);
         batch.push(parsed);
       }
@@ -753,6 +752,11 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
       reloadIfVirtualModeChanged(data.optVirtualChat);
       return;
     }
+    if (data.type === 'CHAT_DESIGN_SYNC' && data.settings) {
+      flowSettings = sanitizeSettings(data.settings);
+      syncActiveState();
+      return;
+    }
     if (data.type === 'CHAT_SEEK') {
       // Clear deduplication cache so seeking back to an earlier timestamp replays comments
       seenIds.clear();
@@ -772,7 +776,7 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
   if (typeof GM_addValueChangeListener === 'function') {
     GM_addValueChangeListener(STORAGE_KEY, (_name, _oldVal, newVal) => {
       const next = sanitizeSettings(newVal);
-      settingsEnabled = next.enabled;
+      flowSettings = next;
       reloadIfVirtualModeChanged(next.optVirtualChat);
       syncActiveState();
     });

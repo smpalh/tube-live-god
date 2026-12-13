@@ -5,6 +5,7 @@
 // Inspired by YouTube JS Engine Tamer & RM3, using stable Web Platform hooks
 // instead of fragile minified-symbol patching.
 
+import { isWatchPagePath } from '../shared/utils.js';
 import renderLiteCss from '../styles/render-lite.css?raw';
 import { nativeClearInterval, nativeSetInterval } from './page-env.js';
 
@@ -14,6 +15,7 @@ const HIDE_TICKER_CLASS = 'ytfc-hide-ticker';
 const TAB_HIDDEN_CLASS = 'ytfc-tab-hidden';
 const MEMORY_SWEEP_INTERVAL_MS = 60000;
 const MAX_TICKER_ITEMS = 12;
+const PREVIEW_VIDEO_SELECTOR = 'ytd-video-preview video, #inline-preview-player video';
 
 const cinematicsCanvasCache = typeof WeakMap === 'function' ? new WeakMap() : null;
 
@@ -36,7 +38,8 @@ function isCinematicsCanvas(canvas) {
   } catch {
     // ignore
   }
-  if (cinematicsCanvasCache) {
+  // YouTube can start drawing before mounting the ambient canvas in #cinematics.
+  if (cinematicsCanvasCache && (matched || canvas.isConnected !== false)) {
     cinematicsCanvasCache.set(canvas, matched);
   }
   return matched;
@@ -100,7 +103,7 @@ export function installRenderLiteOptimizer(
   }
 
   function clearNativeTickerItems() {
-    if (!isTickerDisabled || !doc.body) return;
+    if (!isLiveChatFrame || !isTickerDisabled || !doc.body) return;
     try {
       const tickerItems = doc.querySelector('yt-live-chat-ticker-renderer #items');
       if (tickerItems && tickerItems.children.length > 0) {
@@ -160,7 +163,7 @@ export function installRenderLiteOptimizer(
       }
 
       // Clear or cap ticker items in /live_chat to prevent Polymer ticker timer/repaint CPU spikes
-      if (isLiveChatFrame || typeof doc.querySelector === 'function') {
+      if (isLiveChatFrame) {
         const tickerItems = doc.querySelector('yt-live-chat-ticker-renderer #items');
         if (tickerItems) {
           if (isTickerDisabled) {
@@ -179,12 +182,30 @@ export function installRenderLiteOptimizer(
     }
   }
 
+  // Hiding a hover preview with CSS doesn't stop its media decoder. Capture
+  // the non-bubbling play event so previews mounted after SPA navigation are covered.
+  function onPreviewPlay(event) {
+    const video = event.target;
+    if (
+      !isEnabled ||
+      !isWatchPagePath(targetWin.location?.pathname || '') ||
+      video?.tagName !== 'VIDEO' ||
+      video.paused ||
+      !video.matches(PREVIEW_VIDEO_SELECTOR) ||
+      video.closest('#movie_player') ||
+      video === doc.pictureInPictureElement
+    )
+      return;
+    video.pause();
+  }
+
   function releasePreviewVideos() {
-    if (!isEnabled || !doc.body) return;
+    if (!isEnabled || !doc.body || isLiveChatFrame) return;
     try {
-      const previews = doc.querySelectorAll('ytd-video-preview video');
+      const previews = doc.querySelectorAll(PREVIEW_VIDEO_SELECTOR);
       for (let i = 0; i < previews.length; i++) {
         const v = previews[i];
+        if (v.closest('#movie_player') || v === doc.pictureInPictureElement) continue;
         if (!v.paused) v.pause();
         v.removeAttribute('src');
         v.load();
@@ -220,6 +241,7 @@ export function installRenderLiteOptimizer(
   if (doc.readyState === 'loading') {
     doc.addEventListener('DOMContentLoaded', onDomReady, { once: true });
   }
+  if (!isLiveChatFrame) doc.addEventListener('play', onPreviewPlay, true);
   doc.addEventListener('visibilitychange', onVisibilityChange, { passive: true });
   if (typeof targetWin.addEventListener === 'function') {
     targetWin.addEventListener('yt-navigate-finish', onNavigateFinish, { passive: true });
@@ -241,6 +263,7 @@ export function installRenderLiteOptimizer(
 
   const controller = {
     setEnabled(next) {
+      if (isEnabled === Boolean(next)) return;
       isEnabled = Boolean(next);
       ensureStyleInjected();
       syncRootClasses();
@@ -250,6 +273,7 @@ export function installRenderLiteOptimizer(
       }
     },
     setDisableTicker(next) {
+      if (isTickerDisabled === Boolean(next)) return;
       isTickerDisabled = Boolean(next);
       ensureStyleInjected();
       syncRootClasses();
@@ -269,6 +293,7 @@ export function installRenderLiteOptimizer(
         nativeClearInterval(sweepTimerId);
         sweepTimerId = null;
       }
+      doc.removeEventListener('play', onPreviewPlay, true);
       doc.removeEventListener('visibilitychange', onVisibilityChange);
       if (typeof targetWin.removeEventListener === 'function') {
         targetWin.removeEventListener('yt-navigate-finish', onNavigateFinish);

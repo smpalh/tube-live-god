@@ -83,6 +83,7 @@ export function sanitizeSettings(raw) {
   s.duration = clamp(Number(s.duration) || DEFAULT_SETTINGS.duration, 3.0, 12.0);
   s.displayArea = clamp(Number(s.displayArea) || DEFAULT_SETTINGS.displayArea, 25, 100);
   s.optVirtualChat = Boolean(s.optVirtualChat);
+  s.optLowCpu = Boolean(s.optLowCpu);
   s.optCpuTamer = Boolean(s.optCpuTamer);
   s.optResourceLocks = Boolean(s.optResourceLocks);
   s.optRenderLite = Boolean(s.optRenderLite);
@@ -151,6 +152,12 @@ export function sanitizeSettings(raw) {
     1.6,
   );
   return s;
+}
+
+export function shouldShowFlowMessage(kind, settings) {
+  if (kind === 'superchat' || kind === 'supersticker') return settings.showSuperChat;
+  if (kind === 'membership') return settings.showMembership;
+  return true;
 }
 
 export function loadSettings() {

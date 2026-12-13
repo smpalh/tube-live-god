@@ -10,9 +10,11 @@ import {
 } from '../src/chat/chat-data-parser.js';
 import { installLiveChatInterceptor } from '../src/chat/chat-interceptor.js';
 import { createChatHistoryModel, createVirtualChatController } from '../src/chat/virtual-chat.js';
+import { initOptimizers } from '../src/optimizer/bootstrap.js';
 import { installCpuTamer } from '../src/optimizer/cpu-tamer.js';
 import { installRenderLiteOptimizer } from '../src/optimizer/engine-tamer.js';
 import { installResourceLocksUnholder } from '../src/optimizer/resource-locks.js';
+import { createDanmakuEngine } from '../src/player/danmaku-engine.js';
 import { createMetricsCache } from '../src/player/metrics-cache.js';
 import { isInPlaceMicroSeek } from '../src/player/player-frame.js';
 import {
@@ -26,6 +28,7 @@ describe('optimizer settings', () => {
   it('defaults all lightweighting modules to enabled and time hidden in chat design', () => {
     const s = sanitizeSettings(null);
     expect(s.optVirtualChat).toBe(true);
+    expect(s.optLowCpu).toBe(true);
     expect(s.optCpuTamer).toBe(true);
     expect(s.optResourceLocks).toBe(true);
     expect(s.optRenderLite).toBe(true);
@@ -365,6 +368,29 @@ describe('lightweight chat history model', () => {
 });
 
 describe('live chat interceptor', () => {
+  it('removes only ticker actions in native chat, keeping replay boundaries and message bodies', async () => {
+    const ticker = { addLiveChatTickerItemAction: { item: {} } };
+    const body = { addChatItemAction: { item: { liveChatPaidMessageRenderer: { id: 'paid' } } } };
+    const poll = { updateLiveChatPollAction: { id: 'poll' } };
+    const replay = (time, actions) => ({
+      replayChatItemAction: { videoOffsetTimeMsec: time, actions },
+    });
+    const actions = [body, ticker, replay('1000', [ticker, poll]), replay('2000', [ticker])];
+    const response = new Response(JSON.stringify({ actions: [body, poll] }));
+    const page = { fetch: async () => response };
+    const interceptor = installLiveChatInterceptor(page, { enabled: false, stripTicker: true });
+    const consume = vi.fn();
+    interceptor.setConsumer(consume);
+    page.ytInitialData = { actions };
+    expect(actions).toEqual([body, replay('1000', [poll]), replay('2000', [])]);
+    expect(consume).not.toHaveBeenCalled();
+    expect(await page.fetch('/youtubei/v1/live_chat/get_live_chat')).toBe(response);
+    interceptor.setStripTicker(false);
+    page.ytInitialData = { actions: [ticker] };
+    expect(page.ytInitialData.actions).toEqual([ticker]);
+    interceptor.uninstall();
+  });
+
   it('intercepts ytInitialData and fetch responses, stripping chat items for Polymer', async () => {
     const received = [];
     const mockFetch = vi.fn(async (url) => {
@@ -508,6 +534,31 @@ describe('live chat interceptor', () => {
 });
 
 describe('virtual chat replay scheduler', () => {
+  it('keeps ordinary comments in a replay burst even when memberships are enabled', () => {
+    const flowed = [];
+    const vc = createVirtualChatController({
+      doc: { hidden: true, addEventListener() {}, removeEventListener() {} },
+      onFlowMessages: (batch) => flowed.push(...batch),
+    });
+    const message = (kind, id) => ({ id, kind, flowMsg: { kind } });
+    vc.handleInterceptedPayload({
+      adds: [message('membership', 'hidden'), message('normal', 'live')],
+    });
+    expect(flowed.map((m) => m.id)).toEqual(['live']);
+    vc.applyDesignSettings(sanitizeSettings({ showMembership: true }));
+    vc.syncPlaybackClock({ currentTimeMs: 1000 });
+    vc.handleInterceptedPayload({
+      replayAdds: Array.from({ length: 40 }, (_, i) => ({
+        offsetMs: 1000 + i,
+        item: message(i === 0 ? 'normal' : 'membership', String(i)),
+      })),
+    });
+    expect(flowed.slice(1)).toHaveLength(32);
+    expect(flowed[1].id).toBe('0');
+    expect(flowed.at(-1).id).toBe('39');
+    vc.destroy();
+  });
+
   it('queues future initial replay items, emits on playback sync, and keeps chunks on seeked', () => {
     const flowed = [];
     const mockDoc = {
@@ -1171,7 +1222,8 @@ describe('virtual chat auto-scroll stability', () => {
     expect(list.children).toHaveLength(24);
     expect(vc.getStats().renderedDomRows).toBe(24);
 
-    // 1 more hits 25 -> trims oldest 5 in a single batch down to 20
+    // Recycle an evicted row immediately, without allocating a 25th row.
+    const createRowSpy = vi.spyOn(env.doc, 'createElement');
     vc.handleInterceptedPayload({
       source: 'get_live_chat',
       isInitial: false,
@@ -1181,6 +1233,8 @@ describe('virtual chat auto-scroll stability', () => {
     await env.waitFrame();
     expect(list.children).toHaveLength(20);
     expect(vc.getStats().historyCount).toBe(20);
+    expect(createRowSpy).not.toHaveBeenCalled();
+    createRowSpy.mockRestore();
 
     // Scroll up to pause auto-scroll -> new messages do NOT trim while below pausedMaxHistory (35)
     viewport.scrollTop = Math.max(0, viewport.scrollTop - 40);
@@ -1198,7 +1252,7 @@ describe('virtual chat auto-scroll stability', () => {
     expect(viewport.scrollTop).toBe(pausedScrollTop);
 
     // Clicking "↓ 新着メッセージ" resumes auto-scroll and trims excess back down to 20
-    // (5 previously pooled rows were already reused during the 10-message burst; 10 newly trimmed rows enter pool)
+    // 10 newly trimmed rows enter the pool.
     env.getScrollBtn().dispatchEvent('click');
     await env.waitFrame();
     expect(list.children).toHaveLength(20);
@@ -1220,6 +1274,117 @@ describe('virtual chat auto-scroll stability', () => {
     createElementSpy.mockRestore();
 
     vc.destroy();
+  });
+});
+
+describe('player optimizations', () => {
+  it.each(['/watch', '/live/abc', '/embed/abc', '/'])(
+    'preserves native watch progress APIs on %s even after settings changes',
+    (pathname) => {
+      const page = {
+        location: { pathname },
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+        indexedDB: { open: vi.fn() },
+        navigator: { locks: { request: vi.fn() }, sendBeacon: vi.fn() },
+        fetch: vi.fn(),
+        XMLHttpRequest: class {
+          open() {}
+          send() {}
+        },
+      };
+      const apis = () => [
+        page.setTimeout,
+        page.clearTimeout,
+        page.setInterval,
+        page.clearInterval,
+        page.indexedDB.open,
+        page.navigator.locks.request,
+        page.navigator.sendBeacon,
+        page.fetch,
+        page.XMLHttpRequest.prototype.open,
+        page.XMLHttpRequest.prototype.send,
+      ];
+      const native = apis();
+      vi.stubGlobal('window', page);
+      try {
+        const ctx = initOptimizers();
+        ctx.applySettings({ optCpuTamer: false, optResourceLocks: false });
+        ctx.applySettings({ optCpuTamer: true, optResourceLocks: true });
+        expect(apis()).toEqual(native);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
+  it('reserves slots for ordinary chat and evicts specials first across batches and limit changes', () => {
+    const settings = sanitizeSettings({ optLowCpu: false });
+    const active = new Set();
+    function node() {
+      return {
+        appendChild() {},
+        animate() {
+          active.add(this);
+          return { cancel() {} };
+        },
+        remove() {
+          active.delete(this);
+        },
+      };
+    }
+    const measure = vi.fn(() => 80);
+    vi.stubGlobal('document', { createDocumentFragment: node, createElement: node });
+    try {
+      const engine = createDanmakuEngine({
+        getSettings: () => settings,
+        getPlayerEl: node,
+        getOverlayEl: node,
+        getVideoEl: () => null,
+        ensurePlayerDimensions: () => ({ width: 960, height: 540 }),
+        getComputedFontSizePx: () => 24,
+        metricsCache: {
+          estimateCommentWidth: measure,
+          acquirePlainTextNode: node,
+          releasePlainTextNode() {},
+        },
+      });
+      const normal = { kind: 'normal', runs: [{ t: 'text', v: '草' }] };
+      const burst = Array(150).fill(normal);
+      const specials = [
+        { kind: 'membership' },
+        { kind: 'superchat', amount: '¥500' },
+        { kind: 'supersticker' },
+      ];
+      engine.enqueueComments(specials);
+      expect(measure).not.toHaveBeenCalled();
+      settings.showMembership = settings.showSuperChat = true;
+      engine.enqueueComments([...specials, ...burst.slice(0, 117)]);
+      expect(active.size).toBe(120);
+      expect([...active].filter((el) => el.className)).toHaveLength(3);
+      settings.optLowCpu = true;
+      engine.enforceCommentLimit();
+      expect(active.size).toBe(36);
+      engine.enqueueComments(burst);
+      expect(measure).toHaveBeenCalledTimes(120);
+      engine.enqueueComments(specials);
+      expect(active.size).toBe(36);
+      expect([...active].some((el) => el.className)).toBe(false);
+
+      engine.clearAllComments();
+      measure.mockClear();
+      engine.enqueueComments([...specials, ...burst.slice(0, 35)]);
+      expect(active.size).toBe(36);
+      expect(measure).toHaveBeenCalledTimes(36);
+      expect([...active].filter((el) => el.className)).toHaveLength(1);
+      engine.spawnComment(normal);
+      expect(active.size).toBe(36);
+      expect([...active].some((el) => el.className)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -1520,6 +1685,21 @@ describe('memory-for-CPU caches and pools', () => {
       expect(w48Second).toBe(w48First);
       // Only 1 measureText per font bucket (2 total), zero recomputation when switching back
       expect(measureTextSpy).toHaveBeenCalledTimes(2);
+
+      // Different messages can share a badge, but not measurements across font sizes.
+      measureTextSpy.mockClear();
+      for (const [size, text] of [
+        [34, 'a'],
+        [34, 'b'],
+        [48, 'c'],
+      ]) {
+        cache.estimateCommentWidth(
+          { kind: 'superchat', amount: '¥500', runs: [{ t: 'text', v: text }] },
+          size,
+          'sans-serif',
+        );
+      }
+      expect(measureTextSpy.mock.calls.filter(([text]) => text === '¥500')).toHaveLength(2);
     } finally {
       globalThis.OffscreenCanvas = origOffscreen;
     }

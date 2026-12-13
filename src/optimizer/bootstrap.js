@@ -15,10 +15,14 @@ export function initOptimizers() {
   const initialSettings = loadSettings();
   const isLiveChatFrame = window.location.pathname.startsWith('/live_chat');
 
-  const cpuTamer = installCpuTamer(pageWin, { enabled: initialSettings.optCpuTamer });
-  const resourceLocks = installResourceLocksUnholder(pageWin, {
-    enabled: initialSettings.optResourceLocks,
-  });
+  // Player pages (including SPA navigation and embeds) must keep YouTube's native
+  // timers, locks and IndexedDB connections for playback and watch progress.
+  const cpuTamer = isLiveChatFrame
+    ? installCpuTamer(pageWin, { enabled: initialSettings.optCpuTamer })
+    : null;
+  const resourceLocks = isLiveChatFrame
+    ? installResourceLocksUnholder(pageWin, { enabled: initialSettings.optResourceLocks })
+    : null;
   const renderLite = installRenderLiteOptimizer(pageWin, {
     enabled: initialSettings.optRenderLite,
     disableTicker: initialSettings.optDisableTicker,
@@ -33,8 +37,8 @@ export function initOptimizers() {
 
   function applySettings(nextRaw) {
     const s = sanitizeSettings(nextRaw);
-    cpuTamer.setEnabled(s.optCpuTamer);
-    resourceLocks.setEnabled(s.optResourceLocks);
+    cpuTamer?.setEnabled(s.optCpuTamer);
+    resourceLocks?.setEnabled(s.optResourceLocks);
     renderLite.setEnabled(s.optRenderLite);
     renderLite.setDisableTicker(s.optDisableTicker);
     if (chatInterceptor) {

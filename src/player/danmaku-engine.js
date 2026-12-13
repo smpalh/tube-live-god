@@ -4,10 +4,11 @@
 
 import {
   DEFAULT_ACCENT_MEMBERSHIP,
+  LOW_CPU_COMMENT_LIMIT,
   MAX_CONCURRENT_COMMENTS,
   MAX_WAAPI_DELAY_MS,
 } from '../shared/constants.js';
-import { computeFontFamily } from '../shared/settings.js';
+import { computeFontFamily, shouldShowFlowMessage } from '../shared/settings.js';
 import { clamp } from '../shared/utils.js';
 import { buildCommentElement } from './comment-builder.js';
 
@@ -40,6 +41,7 @@ export function createDanmakuEngine({
 
   // Active flowing comments: Set<{ el, anim, lane, kind, width, velocity, durationMs, delayMs, startTime, useWallClock, poolMode, finished }>
   const activeComments = new Set();
+  const activeSpecials = new Set();
   let laneLastItem = [];
   let overflowLaneCursor = 0;
   let previewThrottleTimer = null;
@@ -90,6 +92,7 @@ export function createDanmakuEngine({
       record.anim = null;
     }
     activeComments.delete(record);
+    if (record.kind !== 'normal') activeSpecials.delete(record);
     if (laneLastItem[record.lane] === record) {
       laneLastItem[record.lane] = null;
     }
@@ -191,14 +194,15 @@ export function createDanmakuEngine({
     return bestLane;
   }
 
-  function evictOldestNormalComment() {
-    for (const old of activeComments) {
-      if (old.kind === 'normal') {
-        disposeRecord(old);
-        return true;
-      }
+  function commentLimit(settings) {
+    return settings.optLowCpu ? LOW_CPU_COMMENT_LIMIT : MAX_CONCURRENT_COMMENTS;
+  }
+
+  function enforceCommentLimit() {
+    const limit = commentLimit(getSettings());
+    while (activeComments.size > limit) {
+      disposeRecord(activeSpecials.values().next().value ?? activeComments.values().next().value);
     }
-    return false;
   }
 
   function enqueueComments(messages, isPreview = false) {
@@ -215,6 +219,18 @@ export function createDanmakuEngine({
       if (!settings.enabled || document.hidden) return;
       if (videoEl && videoEl.paused) return;
       if (perfNow < suppressUntil) return;
+    }
+
+    // Reserve free slots for ordinary chat, even if a gift burst arrives first.
+    // A full overlay of ordinary comments needs no measurement or DOM work.
+    const limit = commentLimit(settings);
+    let specialSlots = limit - activeComments.size;
+    if (!isPreview && specialSlots <= 0 && !activeSpecials.size) return;
+    if (messages.length > specialSlots) {
+      for (const msg of messages) {
+        if (specialSlots <= 0) break;
+        if (msg?.kind === 'normal') specialSlots--;
+      }
     }
 
     const dims = ensurePlayerDimensions();
@@ -239,28 +255,19 @@ export function createDanmakuEngine({
 
     const frag = document.createDocumentFragment();
     const staged = [];
-    let projectedCount = activeComments.size;
 
     // Pure Write-Only Pass: measure width via Canvas/Generational cache (ZERO offsetWidth forced reflow!)
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i];
       if (!msg) continue;
-      if (!isPreview) {
-        if ((msg.kind === 'superchat' || msg.kind === 'supersticker') && !settings.showSuperChat) {
-          continue;
-        }
-        if (msg.kind === 'membership' && !settings.showMembership) {
-          continue;
-        }
-      }
-
-      if (projectedCount >= MAX_CONCURRENT_COMMENTS) {
-        if (msg.kind === 'normal' && !isPreview) {
-          continue;
-        }
-        if (evictOldestNormalComment()) {
-          projectedCount--;
-        }
+      if (!shouldShowFlowMessage(msg.kind, settings)) continue;
+      if (msg.kind !== 'normal') {
+        if (specialSlots <= 0) continue;
+        specialSlots--;
+      } else if (activeComments.size + staged.length >= limit) {
+        const oldestSpecial = activeSpecials.values().next().value;
+        if (!oldestSpecial) break;
+        disposeRecord(oldestSpecial);
       }
 
       const itemWidth = metricsCache.estimateCommentWidth(msg, fontPx, fontFamily);
@@ -298,7 +305,6 @@ export function createDanmakuEngine({
       laneLastItem[lane] = record;
       frag.appendChild(built.el);
       staged.push({ record, topY, isPreview });
-      projectedCount++;
     }
 
     if (staged.length === 0) return;
@@ -329,6 +335,7 @@ export function createDanmakuEngine({
 
       record.anim = anim;
       activeComments.add(record);
+      if (record.kind !== 'normal') activeSpecials.add(record);
 
       const onDone = () => disposeRecord(record);
       anim.onfinish = onDone;
@@ -408,6 +415,7 @@ export function createDanmakuEngine({
     suppressFor,
     clearAllComments,
     clearCommentsByKind,
+    enforceCommentLimit,
     syncPlaybackState,
     enqueueComments,
     spawnComment,

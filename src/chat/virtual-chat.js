@@ -13,13 +13,14 @@ import {
   nativeSetTimeout,
 } from '../optimizer/page-env.js';
 import {
+  DEFAULT_SETTINGS,
   MAX_CHAT_ROW_POOL,
   MAX_EMOJI_IMG_POOL,
   VIRTUAL_CHAT_MAX_HISTORY,
   VIRTUAL_CHAT_PAUSED_MAX_HISTORY,
   VIRTUAL_CHAT_TRIM_BATCH,
 } from '../shared/constants.js';
-import { computeFontFamily } from '../shared/settings.js';
+import { computeFontFamily, shouldShowFlowMessage } from '../shared/settings.js';
 import { createGenerationalSet } from '../shared/utils.js';
 import virtualChatCss from '../styles/virtual-chat.css?raw';
 
@@ -561,6 +562,7 @@ export function createVirtualChatController({
   doc = document,
   designSettings = null,
   onFlowMessages = null,
+  shouldSendFlow = () => true,
   maxHistory = VIRTUAL_CHAT_MAX_HISTORY,
   trimBatch = VIRTUAL_CHAT_TRIM_BATCH,
   pausedMaxHistory = VIRTUAL_CHAT_PAUSED_MAX_HISTORY,
@@ -614,6 +616,7 @@ export function createVirtualChatController({
     };
   }
 
+  let flowSettings = designSettings ?? DEFAULT_SETTINGS;
   let design = normalizeDesign(designSettings);
   const domPools = createChatDomPools(doc);
 
@@ -740,7 +743,6 @@ export function createVirtualChatController({
     if (!viewportEl) return;
     viewportEl.scrollTop = viewportEl.scrollHeight;
     lastScrollTop = viewportEl.scrollTop;
-    syncOverlayScrollbar();
   }
 
   function syncDesignToRoot() {
@@ -1176,39 +1178,10 @@ export function createVirtualChatController({
       lastScrollClientHeight = liveViewportH;
     }
 
-    // 1. Append newly arrived messages in a single DocumentFragment using pooled rows
-    if (pendingAdds.length > 0) {
-      const incoming = pendingAdds;
-      pendingAdds = [];
-      const added = model.appendItems(incoming);
-      if (added.length > 0) {
-        const frag = doc.createDocumentFragment();
-        for (let i = 0; i < added.length; i++) {
-          const item = added[i];
-          const rec = domPools.acquireRowRecord(item, design);
-          rowByUid.set(item.uid, rec);
-          frag.appendChild(rec.rowEl);
-        }
-        listEl.appendChild(frag);
-        if (autoScroll) {
-          needsBottomSnap = true;
-        }
-      }
-    }
-
-    // 2. Update only rows modified by moderation (deletions / replacements) or visibility toggle
-    if (dirtyUids.size > 0) {
-      for (const uid of dirtyUids) {
-        const rec = rowByUid.get(uid);
-        const item = model.getByUid(uid);
-        if (rec && item) {
-          domPools.updateRowRecord(rec, item, design);
-        }
-      }
-      dirtyUids.clear();
-    }
-
-    // 3. Batch-trim oldest rows with hysteresis and recycle detached normal rows into pool
+    // Trim the model first. Large bursts can evict part of the incoming batch
+    // immediately, and old rows can be reused in this same frame.
+    const added = model.appendItems(pendingAdds);
+    pendingAdds.length = 0;
     const evicted = needsTrimToMax
       ? model.trimToMax()
       : model.evictOverflow({ paused: !autoScroll });
@@ -1228,7 +1201,31 @@ export function createVirtualChatController({
       }
     }
 
-    // 4. Pin to bottom in one pass with zero forced offsetHeight measurement
+    if (added.length > 0) {
+      const frag = doc.createDocumentFragment();
+      for (const item of added) {
+        if (evicted.length && !model.getByUid(item.uid)) continue;
+        const rec = domPools.acquireRowRecord(item, design);
+        rowByUid.set(item.uid, rec);
+        frag.appendChild(rec.rowEl);
+      }
+      listEl.appendChild(frag);
+      if (autoScroll) needsBottomSnap = true;
+    }
+
+    // Update only rows modified by moderation (deletions / replacements) or visibility toggle
+    if (dirtyUids.size > 0) {
+      for (const uid of dirtyUids) {
+        const rec = rowByUid.get(uid);
+        const item = model.getByUid(uid);
+        if (rec && item) {
+          domPools.updateRowRecord(rec, item, design);
+        }
+      }
+      dirtyUids.clear();
+    }
+
+    // Pin to bottom in one pass with zero forced offsetHeight measurement
     if (autoScroll && needsBottomSnap) {
       needsBottomSnap = false;
       snapToBottom();
@@ -1236,7 +1233,7 @@ export function createVirtualChatController({
       lastScrollTop = viewportEl.scrollTop;
     }
 
-    if (scrollBtnEl) {
+    if (scrollBtnEl && scrollBtnEl.hidden !== autoScroll) {
       scrollBtnEl.hidden = autoScroll;
     }
     syncOverlayScrollbar();
@@ -1294,7 +1291,14 @@ export function createVirtualChatController({
   }
 
   function emitToFlowChat(items) {
-    if (typeof onFlowMessages !== 'function' || !items || items.length === 0) return;
+    if (typeof onFlowMessages !== 'function' || !items?.length) return;
+    if (!shouldSendFlow()) {
+      // Remember skipped ids so a repeated continuation can't replay stale chat.
+      for (const item of items) {
+        if (item?.flowMsg) rememberFlowId(getFlowDedupeId(item));
+      }
+      return;
+    }
     const now = performance.now();
     const batch = [];
     for (let i = 0; i < items.length; i++) {
@@ -1303,6 +1307,7 @@ export function createVirtualChatController({
       if (!flowMsg) continue;
       const dedupeId = getFlowDedupeId(item);
       if (dedupeId && !rememberFlowId(dedupeId)) continue;
+      if (!shouldShowFlowMessage(flowMsg.kind, flowSettings)) continue;
       batch.push(
         Object.assign({}, flowMsg, {
           id: dedupeId || undefined,
@@ -1389,7 +1394,12 @@ export function createVirtualChatController({
       const entry = replayQueue[replayCursor];
       panelItems.push(entry.item);
       // Only send messages near current playback time to Flow Chat (skip pre-seek history backlog)
-      if (entry.offsetMs >= curMs - REPLAY_FLOW_WINDOW_MS) {
+      const msg = entry.item.flowMsg;
+      if (
+        entry.offsetMs >= curMs - REPLAY_FLOW_WINDOW_MS &&
+        msg &&
+        shouldShowFlowMessage(msg.kind, flowSettings)
+      ) {
         flowCandidates.push(entry.item);
       }
       replayCursor++;
@@ -1401,11 +1411,19 @@ export function createVirtualChatController({
     }
 
     if (flowCandidates.length > 0) {
-      const toFlow =
-        flowCandidates.length > MAX_REPLAY_FLOW_BURST
-          ? flowCandidates.slice(flowCandidates.length - MAX_REPLAY_FLOW_BURST)
-          : flowCandidates;
-      emitToFlowChat(toFlow);
+      // Keep the most recent ordinary comments before filling any remaining
+      // replay slots with special messages. Preserve timeline order for delays.
+      if (flowCandidates.length > MAX_REPLAY_FLOW_BURST) {
+        let drop = flowCandidates.length - MAX_REPLAY_FLOW_BURST;
+        const selected = flowCandidates.filter((item) => {
+          if (drop === 0 || item.flowMsg.kind === 'normal') return true;
+          drop--;
+          return false;
+        });
+        emitToFlowChat(selected.slice(drop));
+      } else {
+        emitToFlowChat(flowCandidates);
+      }
     }
 
     // Compact consumed prefix occasionally
@@ -1628,6 +1646,7 @@ export function createVirtualChatController({
 
   function applyDesignSettings(nextSettings) {
     if (!nextSettings || typeof nextSettings !== 'object') return;
+    flowSettings = nextSettings;
     const next = normalizeDesign(nextSettings);
 
     const visibilityFieldsChanged =
@@ -1648,6 +1667,7 @@ export function createVirtualChatController({
       next.avatarGap !== design.avatarGap ||
       next.lineHeight !== design.lineHeight;
 
+    if (!changed) return;
     design = next;
     syncDesignToRoot();
 
@@ -1657,7 +1677,7 @@ export function createVirtualChatController({
       }
     }
 
-    if (changed && (autoScroll || visibilityFieldsChanged)) {
+    if (autoScroll || visibilityFieldsChanged) {
       if (autoScroll) {
         needsBottomSnap = true;
       }

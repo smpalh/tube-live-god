@@ -336,6 +336,11 @@ export function extractAndStripChatActions(
   function processSingleAction(action, replayOffsetMs) {
     if (!action || typeof action !== 'object') return false;
 
+    // Ticker suppression is independent of which renderer owns the chat list.
+    // Native chat already parses the body, so avoid doing it twice.
+    if (action.addLiveChatTickerItemAction) return Boolean(stripTicker);
+    if (!stripForPolymer) return false;
+
     if (action.addChatItemAction?.item) {
       const parsed = parseVirtualChatItem(action.addChatItemAction.item);
       if (parsed) {
@@ -347,10 +352,6 @@ export function extractAndStripChatActions(
       }
       // Strip addChatItemAction even for viewerEngagementMessage/placeholder so Polymer list stays empty
       return true;
-    }
-
-    if (action.addLiveChatTickerItemAction) {
-      return Boolean(stripTicker);
     }
 
     if (action.markChatItemAsDeletedAction?.targetItemId) {
@@ -395,11 +396,12 @@ export function extractAndStripChatActions(
       for (let j = 0; j < action.replayChatItemAction.actions.length; j++) {
         const sub = action.replayChatItemAction.actions[j];
         const consumed = processSingleAction(sub, offsetMs);
-        if (!stripForPolymer || !consumed) {
+        if (!consumed) {
           keptSubActions.push(sub);
         }
       }
-      if (!stripForPolymer) {
+      if (keptSubActions.length === action.replayChatItemAction.actions.length) {
+        lastKeptReplayOffsetMs = Math.max(lastKeptReplayOffsetMs, offsetMs);
         remainingActions.push(action);
       } else if (keptSubActions.length > 0) {
         if (offsetMs > lastKeptReplayOffsetMs) {
@@ -417,7 +419,7 @@ export function extractAndStripChatActions(
     }
 
     const consumed = processSingleAction(action, null);
-    if (!stripForPolymer || !consumed) {
+    if (!consumed) {
       remainingActions.push(action);
     }
   }
@@ -426,7 +428,6 @@ export function extractAndStripChatActions(
   // YouTube's /live_chat_replay controller preserves its chunk boundary & keeps fetching next chunks
   // while creating zero Polymer chat DOM elements.
   if (
-    stripForPolymer &&
     lastStrippedReplayOffsetRaw !== null &&
     Number(lastStrippedReplayOffsetRaw) > lastKeptReplayOffsetMs
   ) {
