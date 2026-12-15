@@ -147,6 +147,11 @@ html[dark] #ytvc-root {
   }
 }
 
+.ytvc-list-clip {
+  overflow: hidden;
+  overflow: clip;
+}
+
 .ytvc-list {
   width: 100%;
 }

@@ -895,7 +895,21 @@ describe('virtual chat auto-scroll stability', () => {
     initialViewportHeight = 500,
     initialViewportWidth = 360,
     rowHeightPx = 32,
+    rowHeights = [],
+    supportsMotion = false,
+    reducedMotion = false,
   } = {}) {
+    const animations = [];
+    let onMotionChange = null;
+    const motionPreference = {
+      matches: reducedMotion,
+      addEventListener: (_type, listener) => {
+        onMotionChange = listener;
+      },
+      removeEventListener: () => {
+        onMotionChange = null;
+      },
+    };
     const createStyleObj = () => {
       const props = new Map();
       return {
@@ -963,7 +977,7 @@ describe('virtual chat auto-scroll stability', () => {
         style: createStyleObj(),
         get scrollHeight() {
           if (node === viewportEl) {
-            const listH = (listEl ? listEl.children.length : 0) * rowHeightPx;
+            const listH = listEl?.children.reduce((sum, row) => sum + row.offsetHeight, 0) ?? 0;
             return Math.max(node.clientHeight, listH);
           }
           return 0;
@@ -983,6 +997,9 @@ describe('virtual chat auto-scroll stability', () => {
             child.childNodes.length = 0;
             child.children.length = 0;
             return child;
+          }
+          if (node === listEl) {
+            child.offsetHeight = rowHeights[node.children.length] ?? rowHeightPx;
           }
           child.parentElement = node;
           child.isConnected = node.isConnected;
@@ -1026,6 +1043,19 @@ describe('virtual chat auto-scroll stability', () => {
           return null;
         },
       };
+      if (supportsMotion) {
+        node.animate = (frames, options) => {
+          const animation = {
+            frames,
+            options,
+            progress: 0,
+            effect: { getComputedTiming: () => ({ progress: animation.progress }) },
+            cancel: vi.fn(),
+          };
+          animations.push(animation);
+          return animation;
+        };
+      }
       return node;
     }
 
@@ -1042,6 +1072,7 @@ describe('virtual chat auto-scroll stability', () => {
       hidden: false,
       readyState: 'complete',
       documentElement: docEl,
+      defaultView: { matchMedia: () => motionPreference },
       head,
       getElementById(id) {
         if (id === 'item-list') return itemList;
@@ -1074,6 +1105,11 @@ describe('virtual chat auto-scroll stability', () => {
     return {
       doc,
       itemList,
+      animations,
+      setReducedMotion: (matches) => {
+        motionPreference.matches = matches;
+        onMotionChange?.();
+      },
       setHidden: (hidden) => {
         doc.hidden = hidden;
         docListeners.get('visibilitychange')?.();
@@ -1086,6 +1122,128 @@ describe('virtual chat auto-scroll stability', () => {
       getScrollBtn: () => scrollBtnEl,
     };
   }
+
+  it('animates the measured live scroll delta, blends overlap, and yields to an upward wheel gesture', async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    let vc;
+    try {
+      const { createVirtualChatController: createController } =
+        await import('../src/chat/virtual-chat.js');
+      const env = createMockVirtualChatDom({
+        supportsMotion: true,
+        initialViewportHeight: 140,
+        rowHeights: [32, 32, 32, 32, 32, 32, 51, 24],
+      });
+      vc = createController({ doc: env.doc });
+      vc.start();
+      vi.advanceTimersByTime(100);
+      const add = (id) => ({ id, kind: 'normal', runs: [] });
+      vc.handleInterceptedPayload({
+        source: 'initial',
+        isInitial: true,
+        adds: Array.from({ length: 6 }, (_, i) => add('old-' + i)),
+      });
+      vi.advanceTimersByTime(100);
+      const view = env.getViewport();
+      expect(view.scrollTop).toBe(52);
+      expect(env.animations).toHaveLength(0);
+      expect(env.getList().parentElement.className).toBe('ytvc-list-clip');
+
+      const push = (id) =>
+        vc.handleInterceptedPayload({ source: 'get_live_chat', adds: [add(id)] });
+      push('wrapping');
+      vi.advanceTimersByTime(20);
+      expect(view.scrollTop).toBe(103);
+      expect(env.animations[0].frames).toEqual([
+        { transform: 'translateY(51px)' },
+        { transform: 'translateY(0px)' },
+      ]);
+      expect(env.animations[0].options.duration).toBe(130);
+      vi.advanceTimersByTime(70);
+      env.animations[0].progress = 0.5;
+      push('shorter');
+      vi.advanceTimersByTime(20);
+      expect(view.scrollTop).toBe(127);
+      expect(env.animations[0].cancel).toHaveBeenCalledOnce();
+      expect(env.animations[1].frames[0].transform).toBe('translateY(49.5px)');
+
+      const fromBottom = view.scrollTop;
+      view.dispatchEvent('wheel', { deltaY: -1 });
+      expect(env.animations[1].cancel).toHaveBeenCalledOnce();
+      expect(env.getScrollBtn().hidden).toBe(false);
+      push('read-history');
+      vi.advanceTimersByTime(160);
+      expect(view.scrollTop).toBe(fromBottom);
+      expect(env.animations).toHaveLength(2);
+    } finally {
+      vc?.destroy();
+      vi.useRealTimers();
+      vi.resetModules();
+    }
+  });
+
+  it('snaps for reduced motion, live preference changes, resize, hidden history, and history trim', async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    let vc;
+    try {
+      const { createVirtualChatController: createController } =
+        await import('../src/chat/virtual-chat.js');
+      const env = createMockVirtualChatDom({
+        supportsMotion: true,
+        reducedMotion: true,
+        initialViewportHeight: 100,
+      });
+      vc = createController({ doc: env.doc, maxHistory: 12, trimBatch: 1 });
+      vc.start();
+      vi.advanceTimersByTime(100);
+      const add = (id) => ({ id, kind: 'normal', runs: [] });
+      vc.handleInterceptedPayload({
+        source: 'initial',
+        isInitial: true,
+        adds: Array.from({ length: 6 }, (_, i) => add('old-' + i)),
+      });
+      vi.advanceTimersByTime(100);
+      const view = env.getViewport();
+      const push = (id) => {
+        vc.handleInterceptedPayload({ source: 'get_live_chat', adds: [add(id)] });
+        vi.advanceTimersByTime(100);
+      };
+      push('reduced');
+      expect(view.scrollTop).toBe(124);
+      expect(env.animations).toHaveLength(0);
+      env.setReducedMotion(false);
+      push('motion');
+      expect(env.animations).toHaveLength(1);
+      env.setReducedMotion(true);
+      expect(env.animations[0].cancel).toHaveBeenCalledOnce();
+      push('still-reduced');
+      expect(env.animations).toHaveLength(1);
+      env.setReducedMotion(false);
+      view.clientHeight = 80;
+      push('resize-snap');
+      expect(view.scrollTop).toBe(240);
+      expect(env.animations).toHaveLength(1);
+      push('stable');
+      expect(env.animations).toHaveLength(2);
+      env.setHidden(true);
+      expect(env.animations[1].cancel).toHaveBeenCalledOnce();
+      push('hidden');
+      env.setHidden(false);
+      vi.advanceTimersByTime(100);
+      expect(view.scrollTop).toBe(304);
+      expect(env.animations).toHaveLength(2);
+      push('evicts-history');
+      expect(vc.getStats().renderedDomRows).toBe(12);
+      expect(view.scrollTop).toBe(304);
+      expect(env.animations).toHaveLength(2);
+    } finally {
+      vc?.destroy();
+      vi.useRealTimers();
+      vi.resetModules();
+    }
+  });
 
   it('paces both sidebar and overlay at a shared 250ms cadence, then goes idle', async () => {
     // page-env snapshots timers at import, so reload it against the test clock.
