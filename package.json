@@ -1,6 +1,6 @@
 {
   "name": "youtube-flow-chat",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "private": true,
   "description": "All-in-one YouTube Live optimizer (virtual-scroll chat, CPU timer tamer, resource lock unholder, render/memory lite) + Niconico-style flowing chat.",
   "type": "module",

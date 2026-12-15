@@ -330,6 +330,7 @@ describe('direct InnerTube chat client in official watch mode (isEmbed: false)',
       }
       if (String(url).includes('/youtubei/v1/live_chat/get_live_chat')) {
         pollCount++;
+        const busy = pollCount === 3;
         const msgId = pollCount === 1 ? 'hist-1' : 'live-msg-42';
         const msgText = pollCount === 1 ? 'old backlog' : 'コメント非表示でも流れる！';
         return {
@@ -341,22 +342,23 @@ describe('direct InnerTube chat client in official watch mode (isEmbed: false)',
                 liveChatContinuation: {
                   continuations: [
                     {
-                      timedContinuationData: { continuation: `tok-${pollCount}`, timeoutMs: 1000 },
-                    },
-                  ],
-                  actions: [
-                    {
-                      addChatItemAction: {
-                        item: {
-                          liveChatTextMessageRenderer: {
-                            id: msgId,
-                            timestampUsec: String(1700000000000000 + pollCount * 1000000),
-                            message: { runs: [{ text: msgText }] },
-                          },
-                        },
+                      timedContinuationData: {
+                        continuation: `tok-${pollCount}`,
+                        timeoutMs: busy ? 5000 : 1000,
                       },
                     },
                   ],
+                  actions: Array.from({ length: busy ? 45 : 1 }, (_, i) => ({
+                    addChatItemAction: {
+                      item: {
+                        liveChatTextMessageRenderer: {
+                          id: busy ? 'burst-' + i : msgId,
+                          timestampUsec: String(1700000000000000 + pollCount * 1000000),
+                          message: { runs: [{ text: msgText }] },
+                        },
+                      },
+                    },
+                  })),
                 },
               },
             }),
@@ -390,6 +392,15 @@ describe('direct InnerTube chat client in official watch mode (isEmbed: false)',
       kind: 'normal',
       runs: [{ t: 'text', v: 'コメント非表示でも流れる！' }],
     });
+
+    // The third poll is busy and asks for 5s. Keep a single loop, but poll after 2s.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(pollCount).toBe(3);
+    await vi.advanceTimersByTimeAsync(1750);
+    expect(pollCount).toBe(3);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(pollCount).toBe(4);
+    expect(emitted).toHaveLength(46);
 
     // Chat becomes visible again -> fallbackActive turns false -> stops polling completely
     fallbackActive = false;
