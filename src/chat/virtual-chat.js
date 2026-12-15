@@ -23,14 +23,13 @@ import {
 import { computeFontFamily, shouldShowFlowMessage } from '../shared/settings.js';
 import { createGenerationalSet } from '../shared/utils.js';
 import virtualChatCss from '../styles/virtual-chat.css?raw';
+import { createLivePresentation } from './live-presentation.js';
 
 const VIRTUAL_CHAT_STYLE_ID = 'ytvc-styles';
 const BOTTOM_CLAMP_TOLERANCE_PX = 3;
 const REENGAGE_BOTTOM_THRESHOLD_PX = 10;
 const RESIZE_SCROLL_GRACE_MS = 300;
 const RENDER_MIN_INTERVAL_MS = 64;
-const LIVE_BURST_MIN_ROWS = 32;
-const LIVE_BURST_SPAN_MS = 400;
 const MAX_REPLAY_QUEUE = 6000;
 
 // ---------------------------------------------------------------------------
@@ -626,8 +625,6 @@ export function createVirtualChatController({
 
   // Incoming live message batch buffer (leading-edge throttled per RENDER_MIN_INTERVAL_MS)
   let pendingAdds = [];
-  let liveBurstDeadline = 0;
-  let liveSlicesLeft = 0;
   let pendingRender = false;
   let renderRafId = 0;
   let batchTimerId = null;
@@ -1180,26 +1177,9 @@ export function createVirtualChatController({
       lastScrollClientHeight = liveViewportH;
     }
 
-    // Trim the model first. Large bursts can evict part of the incoming batch
-    // immediately, and old rows can be reused in this same frame.
-    // One existing rAF/timer chain, not a timer per message. Drain a large
-    // visible live response over at most six slices. Never extend the original
-    // deadline on new arrivals; slow frames and hidden/resumed tabs catch up.
-    const timeLeft = autoScroll ? liveBurstDeadline - lastRenderAt : 0;
-    const slices =
-      timeLeft > 0
-        ? Math.min(liveSlicesLeft, Math.ceil(pendingAdds.length / 10), 1 + Math.ceil(timeLeft / 80))
-        : 1;
-    const incoming =
-      slices > 1 ? pendingAdds.splice(0, Math.ceil(pendingAdds.length / slices)) : pendingAdds;
-    const added = model.appendItems(incoming);
-    if (slices <= 1) {
-      pendingAdds.length = 0;
-      liveBurstDeadline = 0;
-    } else {
-      liveSlicesLeft--;
-      scheduleRender();
-    }
+    // Trim the model first, so old rows can be reused in this same frame.
+    const added = model.appendItems(pendingAdds);
+    pendingAdds.length = 0;
     const evicted = needsTrimToMax
       ? model.trimToMax()
       : model.evictOverflow({ paused: !autoScroll });
@@ -1305,7 +1285,7 @@ export function createVirtualChatController({
     return '';
   }
 
-  function emitToFlowChat(items) {
+  function emitToFlowChat(items, spreadMs = 160) {
     if (typeof onFlowMessages !== 'function' || !items?.length) return;
     if (!shouldSendFlow()) {
       // Remember skipped ids so a repeated continuation can't replay stale chat.
@@ -1322,11 +1302,11 @@ export function createVirtualChatController({
       if (!flowMsg) continue;
       const dedupeId = getFlowDedupeId(item);
       if (dedupeId && !rememberFlowId(dedupeId)) continue;
-      if (!shouldShowFlowMessage(flowMsg.kind, flowSettings)) continue;
+      if (item.deleted || !shouldShowFlowMessage(flowMsg.kind, flowSettings)) continue;
       batch.push(
         Object.assign({}, flowMsg, {
           id: dedupeId || undefined,
-          delayMs: items.length > 1 ? Math.min(180, Math.round((i / items.length) * 160)) : 0,
+          delayMs: items.length > 1 ? Math.round((i / items.length) * spreadMs) : 0,
         }),
       );
     }
@@ -1335,6 +1315,25 @@ export function createVirtualChatController({
       onFlowMessages(batch);
     }
   }
+
+  const livePresentation = createLivePresentation({
+    now: getNowMs,
+    setTimer: nativeSetTimeout,
+    clearTimer: nativeClearTimeout,
+    maxRows: maxHistory + Math.max(0, trimBatch),
+    canPace: () => isMounted && autoScroll && !doc.hidden && !wasHiddenBySize,
+    onSlice(items, emitFlow, paced = false) {
+      enqueuePendingAdds(items);
+      scheduleRender();
+      if (emitFlow && !doc.hidden) emitToFlowChat(items, paced ? 64 : 160);
+      else {
+        // Do not send queued items to the overlay after returning to the tab.
+        for (const item of items) {
+          if (item.flowMsg) rememberFlowId(getFlowDedupeId(item));
+        }
+      }
+    },
+  });
 
   // ---- Replay Timeline Scheduler (for /live_chat_replay) ----
   const REPLAY_FLOW_WINDOW_MS = 2500;
@@ -1532,7 +1531,7 @@ export function createVirtualChatController({
     replaySeenIds.clear();
     flowSeenIds.clear();
     pendingAdds = [];
-    liveBurstDeadline = 0;
+    livePresentation.reset();
     dirtyUids.clear();
     model.clear();
     for (const rec of rowByUid.values()) {
@@ -1552,26 +1551,62 @@ export function createVirtualChatController({
   function handleInterceptedPayload(payload) {
     if (!payload) return;
 
-    // 1. Live additions
-    if (payload.adds && payload.adds.length > 0) {
-      const live =
-        !payload.isInitial && payload.source === 'get_live_chat' && !payload.replayAdds?.length;
-      if (!live || doc.hidden || !autoScroll || !isMounted || wasHiddenBySize) {
-        liveBurstDeadline = 0;
-      } else if (!pendingAdds.length && payload.adds.length >= LIVE_BURST_MIN_ROWS) {
-        liveBurstDeadline = getNowMs() + LIVE_BURST_SPAN_MS;
-        liveSlicesLeft = 6;
-      }
-      enqueuePendingAdds(payload.adds);
-      scheduleRender(payload.source === 'send_message');
-      // Suppress initial history dump on Flow Chat so opening a stream doesn't flood the video
-      if (payload.isInitial) {
-        for (let i = 0; i < payload.adds.length; i++) {
-          const id = getFlowDedupeId(payload.adds[i]);
-          if (id) rememberFlowId(id);
+    const live =
+      !payload.isInitial &&
+      payload.source === 'get_live_chat' &&
+      !payload.replayAdds?.length &&
+      !doc.location?.pathname?.startsWith('/live_chat_replay');
+
+    // Apply moderation before dispatching any remaining cohort or fresh add.
+    let transformItem = null;
+    if (
+      payload.deletesById?.length ||
+      payload.deletesByAuthor?.length ||
+      payload.replacements?.length
+    ) {
+      const ids = new Set(payload.deletesById);
+      const authors = new Set(payload.deletesByAuthor);
+      const replacements = new Map(
+        payload.replacements?.map((rep) => [rep.targetItemId, rep.item]),
+      );
+      transformItem = (item) => {
+        if (replacements.has(item.id)) return replacements.get(item.id);
+        if (ids.has(item.id) || authors.has(item.authorExternalChannelId)) {
+          return { ...item, deleted: true };
         }
+        return item;
+      };
+      livePresentation.updatePending(transformItem);
+      if (live) {
+        for (let i = 0; i < pendingAdds.length; i++) pendingAdds[i] = transformItem(pendingAdds[i]);
+      }
+    }
+
+    // 1. Live additions
+    if (
+      payload.isInitial ||
+      payload.replayAdds?.length ||
+      payload.source === 'get_live_chat_replay'
+    ) {
+      livePresentation.reset({ preserveRows: true });
+    }
+    if (payload.adds?.length > 0) {
+      const adds = live && transformItem ? payload.adds.map(transformItem) : payload.adds;
+      if (live && !doc.hidden) {
+        livePresentation.enqueue(adds);
       } else {
-        emitToFlowChat(payload.adds);
+        // Own sends (and non-paced updates) cannot overtake earlier rows.
+        livePresentation.flush(!doc.hidden);
+        enqueuePendingAdds(adds);
+        scheduleRender(payload.source === 'send_message');
+        if (payload.isInitial) {
+          for (const item of adds) {
+            const id = getFlowDedupeId(item);
+            if (id) rememberFlowId(id);
+          }
+        } else {
+          emitToFlowChat(adds);
+        }
       }
     }
 
@@ -1623,27 +1658,11 @@ export function createVirtualChatController({
       }
     }
 
-    // 3. Moderation can target rows still waiting for their first frame.
-    if (
-      pendingAdds.length &&
-      (payload.deletesById?.length ||
-        payload.deletesByAuthor?.length ||
-        payload.replacements?.length)
-    ) {
-      const ids = new Set(payload.deletesById);
-      const authors = new Set(payload.deletesByAuthor);
-      const replacements = new Map(
-        payload.replacements?.map((rep) => [rep.targetItemId, rep.item]),
-      );
-      for (let i = 0; i < pendingAdds.length; i++) {
-        const item = pendingAdds[i];
-        if (replacements.has(item.id)) {
-          pendingAdds[i] = replacements.get(item.id);
-        } else if (ids.has(item.id) || authors.has(item.authorExternalChannelId)) {
-          pendingAdds[i] = { ...item, deleted: true };
-        }
-      }
+    // 3. Preserve replay's existing post-queue moderation ordering.
+    if (!live && transformItem) {
+      for (let i = 0; i < pendingAdds.length; i++) pendingAdds[i] = transformItem(pendingAdds[i]);
     }
+    // Update moderation targets that already have rendered rows.
     let mutatedExisting = false;
     if (payload.deletesById) {
       for (let i = 0; i < payload.deletesById.length; i++) {
@@ -1679,7 +1698,7 @@ export function createVirtualChatController({
   }
 
   const onVisibilityChange = () => {
-    liveBurstDeadline = 0;
+    livePresentation.reset({ preserveRows: true });
     if (!doc.hidden) {
       if (autoScroll) {
         needsBottomSnap = true;
@@ -1755,6 +1774,7 @@ export function createVirtualChatController({
   }
 
   function destroy() {
+    livePresentation.reset();
     stopReplayTimer();
     clearFallbackClockTimer();
     if (renderRafId) {

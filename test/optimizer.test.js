@@ -1074,6 +1074,10 @@ describe('virtual chat auto-scroll stability', () => {
     return {
       doc,
       itemList,
+      setHidden: (hidden) => {
+        doc.hidden = hidden;
+        docListeners.get('visibilitychange')?.();
+      },
       waitFrame,
       getViewport: () => viewportEl,
       getList: () => listEl,
@@ -1083,7 +1087,7 @@ describe('virtual chat auto-scroll stability', () => {
     };
   }
 
-  it('paints part of a busy response promptly, honors pending moderation and catches up on send', async () => {
+  it('paces both sidebar and overlay at a shared 250ms cadence, then goes idle', async () => {
     // page-env snapshots timers at import, so reload it against the test clock.
     vi.useFakeTimers();
     vi.resetModules();
@@ -1092,39 +1096,121 @@ describe('virtual chat auto-scroll stability', () => {
       const { createVirtualChatController: createController } =
         await import('../src/chat/virtual-chat.js');
       const env = createMockVirtualChatDom();
-      vc = createController({ doc: env.doc });
+      const flowed = [];
+      vc = createController({
+        doc: env.doc,
+        onFlowMessages: (batch) => flowed.push([performance.now(), batch]),
+      });
       vc.start();
       vi.advanceTimersByTime(100);
-      const burst = (prefix) =>
-        Array.from({ length: 45 }, (_, i) => ({
+      const burst = (prefix, count = 18) =>
+        Array.from({ length: count }, (_, i) => ({
           id: prefix + i,
           kind: 'normal',
           authorExternalChannelId: 'user-' + i,
           runs: [{ t: 'text', v: 'message ' + i }],
+          flowMsg: { kind: 'normal' },
         }));
       const rows = () => vc.getStats().renderedDomRows;
-      vc.handleInterceptedPayload({ source: 'get_live_chat', adds: burst('m-') });
+      const flattened = () => flowed.flatMap(([, batch]) => batch.map((item) => item.id));
+      const push = (prefix) =>
+        vc.handleInterceptedPayload({ source: 'get_live_chat', adds: burst(prefix) });
+      push('m-');
       vi.advanceTimersByTime(20);
-      const first = rows();
-      expect(first).toBeGreaterThan(0);
-      vc.handleInterceptedPayload({ deletesById: ['m-44'], deletesByAuthor: ['user-43'] });
-      vi.advanceTimersByTime(85);
-      expect(rows()).toBeGreaterThan(first);
-      expect(rows()).toBeLessThan(45);
-      vi.advanceTimersByTime(320);
-      expect(rows()).toBe(45);
+      expect(rows()).toBe(3);
+      expect(flattened()).toEqual(['m-0', 'm-1', 'm-2']);
+      vi.advanceTimersByTime(220);
+      expect(rows()).toBe(3);
+      vi.advanceTimersByTime(30);
+      expect(rows()).toBe(5);
+      expect(flattened()).toHaveLength(5);
+
+      vc.handleInterceptedPayload({ deletesById: ['m-17'], deletesByAuthor: ['user-16'] });
+      vi.advanceTimersByTime(1530);
+      expect(rows()).toBe(18);
       for (const row of env.getList().children.slice(-2)) {
         expect(row.children[0].className).toContain('ytvc-deleted');
       }
-      vc.handleInterceptedPayload({ source: 'get_live_chat', adds: burst('n-') });
+      expect(flattened()).toEqual(burst('m-', 16).map(({ id }) => id));
+      expect(flowed.map(([time]) => time)).toEqual([100, 350, 600, 850, 1100, 1350, 1600]);
+      expect(vi.getTimerCount()).toBe(0);
+
+      vi.advanceTimersByTime(400);
+      push('n-');
       vi.advanceTimersByTime(20);
-      expect(rows()).toBeLessThan(90);
-      vc.handleInterceptedPayload({
-        source: 'send_message',
-        adds: [{ id: 'mine', kind: 'normal', runs: [] }],
+      expect(rows()).toBeLessThan(36);
+      vc.handleInterceptedPayload({ source: 'send_message', adds: burst('mine-', 1) });
+      vi.advanceTimersByTime(20);
+      expect(rows()).toBe(37);
+      expect(flattened().slice(-19)).toEqual(
+        [...burst('n-'), ...burst('mine-', 1)].map(({ id }) => id),
+      );
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vc?.destroy();
+      vi.useRealTimers();
+      vi.resetModules();
+    }
+  });
+
+  it('keeps sparse and special messages responsive and stops pacing on hide and seek', async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    let vc;
+    try {
+      const { createVirtualChatController: createController } =
+        await import('../src/chat/virtual-chat.js');
+      const env = createMockVirtualChatDom();
+      const flowed = [];
+      vc = createController({
+        doc: env.doc,
+        designSettings: sanitizeSettings({ showSuperChat: true }),
+        onFlowMessages: (batch) => flowed.push(...batch),
       });
+      vc.start();
+      vi.advanceTimersByTime(100);
+      const burst = (prefix, count) =>
+        Array.from({ length: count }, (_, i) => ({
+          id: prefix + i,
+          kind: 'normal',
+          runs: [],
+          flowMsg: { kind: 'normal' },
+        }));
+      const rows = () => vc.getStats().renderedDomRows;
+      const push = (adds) => vc.handleInterceptedPayload({ source: 'get_live_chat', adds });
+      push(burst('quiet-', 3));
+      expect(flowed).toHaveLength(3);
+      expect(flowed.map((item) => item.delayMs)).toEqual([0, 53, 107]);
+      vi.advanceTimersByTime(2200);
+      expect(rows()).toBe(3);
+      const mixed = burst('mixed-', 18);
+      mixed[6].kind = mixed[6].flowMsg.kind = 'superchat';
+      push(mixed);
+      expect(flowed.slice(3).map((item) => item.id)).toEqual(
+        mixed.slice(0, 9).map((item) => item.id),
+      );
       vi.advanceTimersByTime(20);
-      expect(rows()).toBe(91);
+      expect(rows()).toBe(12);
+      env.setHidden(true);
+      vi.advanceTimersByTime(2000);
+      expect(rows()).toBe(12);
+      expect(flowed).toHaveLength(12);
+      env.setHidden(false);
+      vi.advanceTimersByTime(20);
+      expect(rows()).toBe(21);
+      expect(flowed).toHaveLength(12);
+      expect(vi.getTimerCount()).toBe(0);
+
+      push(burst('old-', 18));
+      vi.advanceTimersByTime(90);
+      expect(rows()).toBeGreaterThan(21);
+      expect(rows()).toBeLessThan(39);
+      const atSeek = flowed.length;
+      vc.handleSeek('seeking');
+      vi.advanceTimersByTime(2500);
+      expect(rows()).toBe(0);
+      expect(flowed).toHaveLength(atSeek);
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
       vc?.destroy();
       vi.useRealTimers();
@@ -1379,8 +1465,8 @@ describe('virtual chat auto-scroll stability', () => {
 
     // 24 messages (< 20 + 5 = 25): stays append-only without trimming yet
     vc.handleInterceptedPayload({
-      source: 'get_live_chat',
-      isInitial: false,
+      source: 'initial',
+      isInitial: true,
       adds: makeBatch(0, 24),
       replayAdds: [],
     });
