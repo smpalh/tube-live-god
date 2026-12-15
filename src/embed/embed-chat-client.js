@@ -5,7 +5,7 @@
 
 import { getPageWindow } from '../optimizer/page-env.js';
 import { EMBED_SLICE_INTERVAL_MS, MAX_WAAPI_DELAY_MS } from '../shared/constants.js';
-import { busyLivePollMs } from '../shared/live-cadence.js';
+import { createLivePollCadence } from '../shared/live-cadence.js';
 import {
   clamp,
   createGenerationalSet,
@@ -91,6 +91,7 @@ export function createEmbedChatClient({
   let nextContinuation = '';
   let seekContinuation = '';
   let isFirstLivePoll = true;
+  const liveCadence = createLivePollCadence();
   let pausedAtPerf = 0;
   let consecutiveErrors = 0;
 
@@ -432,6 +433,7 @@ export function createEmbedChatClient({
     nextContinuation = '';
     seekContinuation = '';
     isFirstLivePoll = true;
+    liveCadence.reset();
     pausedAtPerf = 0;
     consecutiveErrors = 0;
     seenIds.clear();
@@ -611,6 +613,7 @@ export function createEmbedChatClient({
       if (contInfo.isReplay === true) {
         // Server signaled replay mode -> switch cleanly
         mode = 'replay';
+        liveCadence.reset();
         nextContinuation = contInfo.next || nextContinuation;
         seekContinuation = contInfo.seek || seekContinuation;
         startReplayLoop(gen, true);
@@ -633,10 +636,11 @@ export function createEmbedChatClient({
         ? clamp(contInfo.timeoutMs, 1000, 3500)
         : clamp(contInfo.timeoutMs, 1000, 6000);
 
-      const pollDelayMs =
-        isFirstLivePoll || document.hidden || !isIngestionActive()
-          ? normalDelayMs
-          : (busyLivePollMs(contRoot.continuations, freshItems.length) ?? normalDelayMs);
+      let pollDelayMs = normalDelayMs;
+      if (isFirstLivePoll || document.hidden || !isIngestionActive()) liveCadence.reset();
+      else
+        pollDelayMs =
+          liveCadence.getPollMs(contRoot.continuations, freshItems.length) ?? normalDelayMs;
       if (isFirstLivePoll) {
         // Suppress initial historical backlog so opening/resuming doesn't flood the screen
         isFirstLivePoll = false;
@@ -654,6 +658,7 @@ export function createEmbedChatClient({
     } catch (err) {
       if (err?.name === 'AbortError' || !running || gen !== generation) return;
       activeAbortController = null;
+      liveCadence.reset();
       consecutiveErrors++;
       if (consecutiveErrors <= 5) {
         const backoff = Math.min(24000, 2500 * Math.pow(2, consecutiveErrors - 1));
@@ -675,6 +680,7 @@ export function createEmbedChatClient({
       if (!running || gen !== generation || !isIngestionActive()) return;
       consecutiveErrors = 0;
       isFirstLivePoll = true;
+      liveCadence.reset();
       bootstrapChat(currentVideoId, gen);
     }, delayMs);
   }
@@ -1024,6 +1030,7 @@ export function createEmbedChatClient({
         startReplayLoop(gen, true);
       } else {
         isFirstLivePoll = true;
+        liveCadence.reset();
         pollLiveChat(gen);
       }
     } catch (err) {
@@ -1049,6 +1056,7 @@ export function createEmbedChatClient({
       if (running) {
         running = false;
         pausedAtPerf = performance.now();
+        liveCadence.reset();
         generation++;
         clearTimersAndAbort();
       }
@@ -1070,6 +1078,7 @@ export function createEmbedChatClient({
       // If paused for more than 12s on a live stream, re-bootstrap to jump straight to live edge
       if (pausedAtPerf > 0 && performance.now() - pausedAtPerf > 12000) {
         isFirstLivePoll = true;
+        liveCadence.reset();
         bootstrapChat(currentVideoId, gen);
       } else {
         pollLiveChat(gen);

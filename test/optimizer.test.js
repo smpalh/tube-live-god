@@ -370,7 +370,8 @@ describe('lightweight chat history model', () => {
 describe('live chat interceptor', () => {
   it.each([
     ['busy', {}, 2000],
-    ['quiet', { count: 17 }, 5000],
+    ['quiet', { count: 8 }, 5000],
+    ['sustained', { count: 12, delay: 4895 }, 2000],
     ['hidden', { hidden: true }, 5000],
     ['native chat', { enabled: false }, 5000],
     ['replay', { source: 'get_live_chat_replay' }, 5000],
@@ -422,6 +423,65 @@ describe('live chat interceptor', () => {
         { [type]: { ...entry[type], timeoutMs: expected } },
       ]);
     }
+    interceptor.uninstall();
+  });
+
+  it('keeps 2s polling for the live 18→5→12→16 burst sequence, then backs off when quiet', async () => {
+    let at = 1000;
+    let wait = 5048;
+    let count = 18;
+    let status = 200;
+    const location = { pathname: '/live_chat', href: 'https://www.youtube.com/live_chat?v=stream' };
+    const page = {
+      location,
+      performance: { now: () => at },
+      fetch: async () => {
+        const continuations = [
+          { timedContinuationData: { continuation: 'token', timeoutMs: wait } },
+        ];
+        const actions = Array.from({ length: count }, (_, i) => ({
+          addChatItemAction: {
+            item: {
+              liveChatTextMessageRenderer: { id: String(i), message: { runs: [{ text: 'row' }] } },
+            },
+          },
+        }));
+        return new Response(
+          JSON.stringify({
+            continuationContents: { liveChatContinuation: { continuations, actions } },
+          }),
+          { status },
+        );
+      },
+    };
+    const interceptor = installLiveChatInterceptor(page);
+    async function poll(adds, delay, gap = 2200, code = 200) {
+      at += gap;
+      count = adds;
+      wait = delay;
+      status = code;
+      const response = await page.fetch('/youtubei/v1/live_chat/get_live_chat');
+      return (await response.json()).continuationContents.liveChatContinuation.continuations[0]
+        .timedContinuationData.timeoutMs;
+    }
+
+    expect(await poll(18, 5048)).toBe(2000);
+    expect(await poll(5, 4760, 2260)).toBe(2000);
+    expect(await poll(12, 4895)).toBe(2000);
+    expect(await poll(16, 4811)).toBe(2000);
+
+    // Near idle can only hold an already-fast cadence for the bounded activity window.
+    for (let i = 0; i < 3; i++) expect(await poll(1, 5000)).toBe(2000);
+    expect(await poll(1, 5000)).toBe(5000);
+    expect(await poll(12, 4895, 5200)).toBe(2000); // moderate rate can also enter
+    expect(await poll(0, 5000)).toBe(5000); // empty resets immediately
+    expect(await poll(1, 5000)).toBe(5000);
+    expect(await poll(18, 5048)).toBe(2000);
+    expect(await poll(18, 5048, 2200, 429)).toBe(5048);
+    expect(await poll(1, 5000)).toBe(5000);
+    expect(await poll(18, 5048)).toBe(2000);
+    location.href += '2';
+    expect(await poll(1, 5000)).toBe(5000); // different chat document/URL
     interceptor.uninstall();
   });
 

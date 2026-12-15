@@ -6,7 +6,7 @@
 // Virtual Chat engine, and strips heavy `addChatItemAction` items before Polymer
 // ever instantiates a single `yt-live-chat-*-renderer` custom element.
 
-import { busyLivePollMs } from '../shared/live-cadence.js';
+import { createLivePollCadence } from '../shared/live-cadence.js';
 import { extractAndStripChatActions } from './chat-data-parser.js';
 
 const LIVE_CHAT_API_RE =
@@ -46,6 +46,11 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
   let consumer = null;
   let bufferedPayloads = [];
   let lastInterceptedInitial = null;
+  const liveCadence = createLivePollCadence({
+    now: () => targetWin.performance?.now() ?? performance.now(),
+  });
+  let liveHref = targetWin.location?.href;
+  targetWin.document?.addEventListener?.('visibilitychange', liveCadence.reset);
 
   function emitPayload(payload) {
     if (
@@ -73,7 +78,7 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
     }
   }
 
-  function processLiveChatContainer(container, source, isInitial) {
+  function processLiveChatContainer(container, source, isInitial, trackLive = false) {
     if (!container || !Array.isArray(container.actions) || (!isEnabled && !shouldStripTicker))
       return false;
     const extracted = extractAndStripChatActions(container.actions, {
@@ -81,26 +86,26 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
       stripTicker: shouldStripTicker,
     });
     const kept = extracted.remainingActions;
+    let changedWait = false;
+    if (trackLive) {
+      if (extracted.replayAdds.length) liveCadence.reset();
+      else {
+        const wait = liveCadence.getPollMs(container.continuations, extracted.adds.length);
+        if (wait !== null) {
+          container.continuations[0].timedContinuationData.timeoutMs = wait;
+          changedWait = true;
+        }
+      }
+    }
     // Preserve the original Response (including URL and headers) when there is
     // nothing to strip, e.g. a native chat update without a ticker.
     if (
       kept.length === container.actions.length &&
       kept.every((action, i) => action === container.actions[i])
     ) {
-      return false;
+      return changedWait;
     }
     container.actions.splice(0, container.actions.length, ...kept);
-    if (
-      isEnabled &&
-      !isInitial &&
-      source === 'get_live_chat' &&
-      !targetWin.document?.hidden &&
-      !targetWin.location?.pathname?.startsWith('/live_chat_replay') &&
-      extracted.replayAdds.length === 0
-    ) {
-      const wait = busyLivePollMs(container.continuations, extracted.adds.length);
-      if (wait !== null) container.continuations[0].timedContinuationData.timeoutMs = wait;
-    }
     emitPayload({
       source,
       isInitial,
@@ -114,6 +119,27 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
   }
 
   function interceptDataObject(data, source, isInitial) {
+    const cont = data?.continuationContents?.liveChatContinuation;
+    const href = targetWin.location?.href;
+    if (href !== liveHref) {
+      liveCadence.reset();
+      liveHref = href;
+    }
+    const trackLive =
+      source === 'get_live_chat' &&
+      isEnabled &&
+      !isInitial &&
+      !targetWin.document?.hidden &&
+      !targetWin.location?.pathname?.startsWith('/live_chat_replay') &&
+      !data?.error &&
+      Array.isArray(cont?.actions);
+    if (
+      isInitial ||
+      source === 'get_live_chat_replay' ||
+      (source === 'get_live_chat' && !trackLive)
+    ) {
+      liveCadence.reset();
+    }
     if (!data || typeof data !== 'object') return false;
     let mutated = false;
 
@@ -124,9 +150,8 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
       }
     }
 
-    const cont = data.continuationContents?.liveChatContinuation;
     if (cont && Array.isArray(cont.actions)) {
-      if (processLiveChatContainer(cont, source, isInitial)) {
+      if (processLiveChatContainer(cont, source, isInitial, trackLive)) {
         mutated = true;
       }
     }
@@ -186,8 +211,15 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
       }
 
       const apiKind = match[1];
-      const response = await origFetch(input, init);
+      let response;
+      try {
+        response = await origFetch(input, init);
+      } catch (error) {
+        if (apiKind === 'get_live_chat') liveCadence.reset();
+        throw error;
+      }
       if (!response || !response.ok) {
+        if (apiKind === 'get_live_chat') liveCadence.reset();
         return response;
       }
 
@@ -212,6 +244,7 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
         });
       } catch {
         // Fallback transparently to untouched response if parsing fails
+        if (apiKind === 'get_live_chat') liveCadence.reset();
         return response;
       }
     };
@@ -258,7 +291,10 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
         const ensureIntercepted = () => {
           if (xhr.__ytfcIntercepted || xhr.readyState !== 4) return;
           xhr.__ytfcIntercepted = true;
-          if (xhr.status < 200 || xhr.status >= 300) return;
+          if (xhr.status < 200 || xhr.status >= 300) {
+            if (apiKind === 'get_live_chat') liveCadence.reset();
+            return;
+          }
 
           try {
             const respType = xhr.responseType || '';
@@ -279,12 +315,13 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
               }
             }
 
-            if (json && interceptDataObject(json, apiKind, false)) {
+            if (interceptDataObject(json, apiKind, false)) {
               xhr.__ytfcPatchedJson = json;
               xhr.__ytfcPatchedText = JSON.stringify(json);
             }
           } catch {
             // Leave untouched on non-JSON or parse error
+            if (apiKind === 'get_live_chat') liveCadence.reset();
           }
         };
 
@@ -328,10 +365,8 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
           }
         }
 
-        // Backup trigger in case caller handles load event without reading responseText immediately
-        if (typeof xhr.addEventListener === 'function') {
-          xhr.addEventListener('load', ensureIntercepted, { once: true });
-        }
+        // Also observe completion if the caller never reads the response, including errors.
+        xhr.addEventListener?.('loadend', ensureIntercepted, { once: true });
       }
 
       return origXhrSend.apply(this, args);
@@ -340,7 +375,9 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
 
   const controller = {
     setEnabled(next) {
-      isEnabled = Boolean(next);
+      const nextEnabled = Boolean(next);
+      if (isEnabled !== nextEnabled) liveCadence.reset();
+      isEnabled = nextEnabled;
     },
     setStripTicker(next) {
       shouldStripTicker = Boolean(next);
@@ -372,6 +409,8 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
       return isEnabled && Boolean(origFetch || origXhrOpen);
     },
     uninstall() {
+      targetWin.document?.removeEventListener?.('visibilitychange', liveCadence.reset);
+      liveCadence.reset();
       consumer = null;
       bufferedPayloads = [];
       if (origFetch) {
