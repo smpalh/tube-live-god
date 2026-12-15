@@ -29,8 +29,8 @@ const BOTTOM_CLAMP_TOLERANCE_PX = 3;
 const REENGAGE_BOTTOM_THRESHOLD_PX = 10;
 const RESIZE_SCROLL_GRACE_MS = 300;
 const RENDER_MIN_INTERVAL_MS = 64;
-const FLOOD_THROTTLE_THRESHOLD = 18;
-const FLOOD_BATCH_MS = 64;
+const LIVE_BURST_MIN_ROWS = 32;
+const LIVE_BURST_SPAN_MS = 400;
 const MAX_REPLAY_QUEUE = 6000;
 
 // ---------------------------------------------------------------------------
@@ -626,6 +626,8 @@ export function createVirtualChatController({
 
   // Incoming live message batch buffer (leading-edge throttled per RENDER_MIN_INTERVAL_MS)
   let pendingAdds = [];
+  let liveBurstDeadline = 0;
+  let liveSlicesLeft = 0;
   let pendingRender = false;
   let renderRafId = 0;
   let batchTimerId = null;
@@ -1180,8 +1182,24 @@ export function createVirtualChatController({
 
     // Trim the model first. Large bursts can evict part of the incoming batch
     // immediately, and old rows can be reused in this same frame.
-    const added = model.appendItems(pendingAdds);
-    pendingAdds.length = 0;
+    // One existing rAF/timer chain, not a timer per message. Drain a large
+    // visible live response over at most six slices. Never extend the original
+    // deadline on new arrivals; slow frames and hidden/resumed tabs catch up.
+    const timeLeft = autoScroll ? liveBurstDeadline - lastRenderAt : 0;
+    const slices =
+      timeLeft > 0
+        ? Math.min(liveSlicesLeft, Math.ceil(pendingAdds.length / 10), 1 + Math.ceil(timeLeft / 80))
+        : 1;
+    const incoming =
+      slices > 1 ? pendingAdds.splice(0, Math.ceil(pendingAdds.length / slices)) : pendingAdds;
+    const added = model.appendItems(incoming);
+    if (slices <= 1) {
+      pendingAdds.length = 0;
+      liveBurstDeadline = 0;
+    } else {
+      liveSlicesLeft--;
+      scheduleRender();
+    }
     const evicted = needsTrimToMax
       ? model.trimToMax()
       : model.evictOverflow({ paused: !autoScroll });
@@ -1257,10 +1275,7 @@ export function createVirtualChatController({
 
     const now = getNowMs();
     const elapsed = lastRenderAt > 0 ? now - lastRenderAt : RENDER_MIN_INTERVAL_MS;
-    const minDelay =
-      pendingAdds.length >= FLOOD_THROTTLE_THRESHOLD
-        ? FLOOD_BATCH_MS
-        : Math.max(0, RENDER_MIN_INTERVAL_MS - elapsed);
+    const minDelay = Math.max(0, RENDER_MIN_INTERVAL_MS - elapsed);
 
     if (minDelay > 0 && batchTimerId === null) {
       batchTimerId = nativeSetTimeout(() => {
@@ -1517,6 +1532,7 @@ export function createVirtualChatController({
     replaySeenIds.clear();
     flowSeenIds.clear();
     pendingAdds = [];
+    liveBurstDeadline = 0;
     dirtyUids.clear();
     model.clear();
     for (const rec of rowByUid.values()) {
@@ -1538,8 +1554,16 @@ export function createVirtualChatController({
 
     // 1. Live additions
     if (payload.adds && payload.adds.length > 0) {
+      const live =
+        !payload.isInitial && payload.source === 'get_live_chat' && !payload.replayAdds?.length;
+      if (!live || doc.hidden || !autoScroll || !isMounted || wasHiddenBySize) {
+        liveBurstDeadline = 0;
+      } else if (!pendingAdds.length && payload.adds.length >= LIVE_BURST_MIN_ROWS) {
+        liveBurstDeadline = getNowMs() + LIVE_BURST_SPAN_MS;
+        liveSlicesLeft = 6;
+      }
       enqueuePendingAdds(payload.adds);
-      scheduleRender();
+      scheduleRender(payload.source === 'send_message');
       // Suppress initial history dump on Flow Chat so opening a stream doesn't flood the video
       if (payload.isInitial) {
         for (let i = 0; i < payload.adds.length; i++) {
@@ -1599,7 +1623,27 @@ export function createVirtualChatController({
       }
     }
 
-    // 3. Moderation deletions & replacements
+    // 3. Moderation can target rows still waiting for their first frame.
+    if (
+      pendingAdds.length &&
+      (payload.deletesById?.length ||
+        payload.deletesByAuthor?.length ||
+        payload.replacements?.length)
+    ) {
+      const ids = new Set(payload.deletesById);
+      const authors = new Set(payload.deletesByAuthor);
+      const replacements = new Map(
+        payload.replacements?.map((rep) => [rep.targetItemId, rep.item]),
+      );
+      for (let i = 0; i < pendingAdds.length; i++) {
+        const item = pendingAdds[i];
+        if (replacements.has(item.id)) {
+          pendingAdds[i] = replacements.get(item.id);
+        } else if (ids.has(item.id) || authors.has(item.authorExternalChannelId)) {
+          pendingAdds[i] = { ...item, deleted: true };
+        }
+      }
+    }
     let mutatedExisting = false;
     if (payload.deletesById) {
       for (let i = 0; i < payload.deletesById.length; i++) {
@@ -1635,6 +1679,7 @@ export function createVirtualChatController({
   }
 
   const onVisibilityChange = () => {
+    liveBurstDeadline = 0;
     if (!doc.hidden) {
       if (autoScroll) {
         needsBottomSnap = true;

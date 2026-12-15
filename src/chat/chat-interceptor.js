@@ -6,6 +6,7 @@
 // Virtual Chat engine, and strips heavy `addChatItemAction` items before Polymer
 // ever instantiates a single `yt-live-chat-*-renderer` custom element.
 
+import { busyLivePollMs } from '../shared/live-cadence.js';
 import { extractAndStripChatActions } from './chat-data-parser.js';
 
 const LIVE_CHAT_API_RE =
@@ -89,6 +90,17 @@ export function installLiveChatInterceptor(targetWin, { enabled = true, stripTic
       return false;
     }
     container.actions.splice(0, container.actions.length, ...kept);
+    if (
+      isEnabled &&
+      !isInitial &&
+      source === 'get_live_chat' &&
+      !targetWin.document?.hidden &&
+      !targetWin.location?.pathname?.startsWith('/live_chat_replay') &&
+      extracted.replayAdds.length === 0
+    ) {
+      const wait = busyLivePollMs(container.continuations, extracted.adds.length);
+      if (wait !== null) container.continuations[0].timedContinuationData.timeoutMs = wait;
+    }
     emitPayload({
       source,
       isInitial,

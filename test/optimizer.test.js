@@ -368,6 +368,63 @@ describe('lightweight chat history model', () => {
 });
 
 describe('live chat interceptor', () => {
+  it.each([
+    ['busy', {}, 2000],
+    ['quiet', { count: 17 }, 5000],
+    ['hidden', { hidden: true }, 5000],
+    ['native chat', { enabled: false }, 5000],
+    ['replay', { source: 'get_live_chat_replay' }, 5000],
+    ['own post', { source: 'send_message' }, 5000],
+    ['rate limited', { status: 429 }, 5000],
+    ['backoff', { delay: 12000 }, 12000],
+    ['faster', { delay: 1500 }, 1500],
+    ['ended', { token: '' }, 5000],
+    ['invalidation', { type: 'invalidationContinuationData' }, 5000],
+  ])('preserves safe polling boundaries for fetch and XHR: %s', async (_, opts, expected) => {
+    const type = opts.type ?? 'timedContinuationData';
+    const entry = { [type]: { continuation: opts.token ?? 'next', timeoutMs: opts.delay ?? 5000 } };
+    const actions = Array.from({ length: opts.count ?? 45 }, (_, i) => ({
+      addChatItemAction: {
+        item: {
+          liveChatTextMessageRenderer: {
+            id: 'id-' + i,
+            message: { runs: [{ text: 'test' }] },
+          },
+        },
+      },
+    }));
+    const body = JSON.stringify({
+      continuationContents: { liveChatContinuation: { continuations: [entry], actions } },
+    });
+    const status = opts.status ?? 200;
+    class Xhr {
+      readyState = 4;
+      status = status;
+      open() {}
+      send() {}
+      get responseText() {
+        return body;
+      }
+    }
+    const page = {
+      document: { hidden: !!opts.hidden },
+      fetch: async () => new Response(body, { status }),
+      XMLHttpRequest: Xhr,
+    };
+    const interceptor = installLiveChatInterceptor(page, { enabled: opts.enabled ?? true });
+    const url = '/youtubei/v1/live_chat/' + (opts.source ?? 'get_live_chat');
+    const xhr = new page.XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.send();
+    const response = await page.fetch(url);
+    for (const json of [JSON.parse(xhr.responseText), await response.json()]) {
+      expect(json.continuationContents.liveChatContinuation.continuations).toEqual([
+        { [type]: { ...entry[type], timeoutMs: expected } },
+      ]);
+    }
+    interceptor.uninstall();
+  });
+
   it('removes only ticker actions in native chat, keeping replay boundaries and message bodies', async () => {
     const ticker = { addLiveChatTickerItemAction: { item: {} } };
     const body = { addChatItemAction: { item: { liveChatPaidMessageRenderer: { id: 'paid' } } } };
@@ -965,6 +1022,55 @@ describe('virtual chat auto-scroll stability', () => {
       getScrollBtn: () => scrollBtnEl,
     };
   }
+
+  it('paints part of a busy response promptly, honors pending moderation and catches up on send', async () => {
+    // page-env snapshots timers at import, so reload it against the test clock.
+    vi.useFakeTimers();
+    vi.resetModules();
+    let vc;
+    try {
+      const { createVirtualChatController: createController } =
+        await import('../src/chat/virtual-chat.js');
+      const env = createMockVirtualChatDom();
+      vc = createController({ doc: env.doc });
+      vc.start();
+      vi.advanceTimersByTime(100);
+      const burst = (prefix) =>
+        Array.from({ length: 45 }, (_, i) => ({
+          id: prefix + i,
+          kind: 'normal',
+          authorExternalChannelId: 'user-' + i,
+          runs: [{ t: 'text', v: 'message ' + i }],
+        }));
+      const rows = () => vc.getStats().renderedDomRows;
+      vc.handleInterceptedPayload({ source: 'get_live_chat', adds: burst('m-') });
+      vi.advanceTimersByTime(20);
+      const first = rows();
+      expect(first).toBeGreaterThan(0);
+      vc.handleInterceptedPayload({ deletesById: ['m-44'], deletesByAuthor: ['user-43'] });
+      vi.advanceTimersByTime(85);
+      expect(rows()).toBeGreaterThan(first);
+      expect(rows()).toBeLessThan(45);
+      vi.advanceTimersByTime(320);
+      expect(rows()).toBe(45);
+      for (const row of env.getList().children.slice(-2)) {
+        expect(row.children[0].className).toContain('ytvc-deleted');
+      }
+      vc.handleInterceptedPayload({ source: 'get_live_chat', adds: burst('n-') });
+      vi.advanceTimersByTime(20);
+      expect(rows()).toBeLessThan(90);
+      vc.handleInterceptedPayload({
+        source: 'send_message',
+        adds: [{ id: 'mine', kind: 'normal', runs: [] }],
+      });
+      vi.advanceTimersByTime(20);
+      expect(rows()).toBe(91);
+    } finally {
+      vc?.destroy();
+      vi.useRealTimers();
+      vi.resetModules();
+    }
+  });
 
   it('keeps auto-scroll active when viewport grows after posting a comment (input panel shrinks)', async () => {
     const env = createMockVirtualChatDom({ initialViewportHeight: 500 });

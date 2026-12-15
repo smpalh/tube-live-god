@@ -5,6 +5,7 @@
 
 import { getPageWindow } from '../optimizer/page-env.js';
 import { EMBED_SLICE_INTERVAL_MS, MAX_WAAPI_DELAY_MS } from '../shared/constants.js';
+import { busyLivePollMs } from '../shared/live-cadence.js';
 import {
   clamp,
   createGenerationalSet,
@@ -628,10 +629,14 @@ export function createEmbedChatClient({
         freshItems.push(parsed);
       }
 
-      const pollDelayMs = contInfo.isInvalidation
+      const normalDelayMs = contInfo.isInvalidation
         ? clamp(contInfo.timeoutMs, 1000, 3500)
         : clamp(contInfo.timeoutMs, 1000, 6000);
 
+      const pollDelayMs =
+        isFirstLivePoll || document.hidden || !isIngestionActive()
+          ? normalDelayMs
+          : (busyLivePollMs(contRoot.continuations, freshItems.length) ?? normalDelayMs);
       if (isFirstLivePoll) {
         // Suppress initial historical backlog so opening/resuming doesn't flood the screen
         isFirstLivePoll = false;
