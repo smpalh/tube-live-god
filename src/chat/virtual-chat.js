@@ -23,14 +23,14 @@ import {
 import { computeFontFamily, shouldShowFlowMessage } from '../shared/settings.js';
 import { createGenerationalSet } from '../shared/utils.js';
 import virtualChatCss from '../styles/virtual-chat.css?raw';
+import { createLivePresentation } from './live-presentation.js';
 
 const VIRTUAL_CHAT_STYLE_ID = 'ytvc-styles';
 const BOTTOM_CLAMP_TOLERANCE_PX = 3;
 const REENGAGE_BOTTOM_THRESHOLD_PX = 10;
 const RESIZE_SCROLL_GRACE_MS = 300;
 const RENDER_MIN_INTERVAL_MS = 64;
-const LIVE_BURST_MIN_ROWS = 32;
-const LIVE_BURST_SPAN_MS = 400;
+const LIVE_SCROLL_MOTION_MS = 130;
 const MAX_REPLAY_QUEUE = 6000;
 
 // ---------------------------------------------------------------------------
@@ -616,6 +616,46 @@ export function createVirtualChatController({
     };
   }
 
+  const motionPreference = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let scrollMotion = null;
+  let scrollMotionDistance = 0;
+
+  function cancelScrollMotion(resume = false) {
+    if (!scrollMotion) return 0;
+    const animation = scrollMotion;
+    scrollMotion = null;
+    const progress = resume ? animation.effect?.getComputedTiming?.().progress : null;
+    const remaining = resume
+      ? scrollMotionDistance * (1 - (progress ?? (animation.playState === 'finished' ? 1 : 0)))
+      : 0;
+    animation.cancel();
+    return remaining;
+  }
+
+  function stopScrollMotion() {
+    pendingLiveSlide = false;
+    cancelScrollMotion();
+  }
+
+  function onMotionPreferenceChange() {
+    if (motionPreference.matches) stopScrollMotion();
+  }
+
+  function playScrollMotion(delta) {
+    const offset = delta + cancelScrollMotion(true);
+    // A catch-up larger than the viewport should snap instead of sliding blank space in.
+    if (offset < 1 || offset > viewportHeight) return;
+    scrollMotionDistance = offset;
+    const animation = listEl.animate(
+      [{ transform: `translateY(${offset}px)` }, { transform: 'translateY(0px)' }],
+      { duration: LIVE_SCROLL_MOTION_MS, easing: 'cubic-bezier(0.2, 0.7, 0.4, 1)' },
+    );
+    scrollMotion = animation;
+    animation.onfinish = () => {
+      if (scrollMotion === animation) scrollMotion = null;
+    };
+  }
+
   let flowSettings = designSettings ?? DEFAULT_SETTINGS;
   let design = normalizeDesign(designSettings);
   const domPools = createChatDomPools(doc);
@@ -626,8 +666,8 @@ export function createVirtualChatController({
 
   // Incoming live message batch buffer (leading-edge throttled per RENDER_MIN_INTERVAL_MS)
   let pendingAdds = [];
-  let liveBurstDeadline = 0;
-  let liveSlicesLeft = 0;
+  let pendingLiveSlide = false;
+  motionPreference?.addEventListener?.('change', onMotionPreferenceChange);
   let pendingRender = false;
   let renderRafId = 0;
   let batchTimerId = null;
@@ -776,7 +816,11 @@ export function createVirtualChatController({
 
     listEl = doc.createElement('div');
     listEl.className = 'ytvc-list';
-    viewportEl.appendChild(listEl);
+    // The inner transform must not change the viewport's scrollHeight or thumb.
+    const listClipEl = doc.createElement('div');
+    listClipEl.className = 'ytvc-list-clip';
+    listClipEl.appendChild(listEl);
+    viewportEl.appendChild(listClipEl);
 
     scrollbarEl = doc.createElement('div');
     scrollbarEl.className = 'ytvc-scrollbar';
@@ -791,6 +835,7 @@ export function createVirtualChatController({
       if (!viewportEl) return;
       if (typeof e.button === 'number' && e.button !== 0) return;
       clearResizeGraceOnUserInput();
+      stopScrollMotion();
       e.preventDefault?.();
       e.stopPropagation?.();
       const clientH = viewportEl.clientHeight || 0;
@@ -853,6 +898,7 @@ export function createVirtualChatController({
       if (!viewportEl || e.target !== scrollbarEl) return;
       if (typeof e.button === 'number' && e.button !== 0) return;
       clearResizeGraceOnUserInput();
+      stopScrollMotion();
       e.preventDefault?.();
       const clientH = viewportEl.clientHeight || 0;
       const scrollH = viewportEl.scrollHeight || 0;
@@ -874,6 +920,7 @@ export function createVirtualChatController({
     scrollBtnEl.textContent = '↓ 新着メッセージ';
     scrollBtnEl.hidden = true;
     scrollBtnEl.addEventListener('click', () => {
+      stopScrollMotion();
       autoScroll = true;
       needsBottomSnap = true;
       if (model.items.length > maxHistory) {
@@ -888,13 +935,22 @@ export function createVirtualChatController({
     viewportEl.addEventListener('pointerdown', clearResizeGraceOnUserInput, { passive: true });
     viewportEl.addEventListener('mousedown', clearResizeGraceOnUserInput, { passive: true });
     viewportEl.addEventListener('touchstart', clearResizeGraceOnUserInput, { passive: true });
-    viewportEl.addEventListener('keydown', clearResizeGraceOnUserInput, { passive: true });
+    viewportEl.addEventListener('touchmove', stopScrollMotion, { passive: true });
+    viewportEl.addEventListener(
+      'keydown',
+      (e) => {
+        clearResizeGraceOnUserInput();
+        if (/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/.test(e.key)) stopScrollMotion();
+      },
+      { passive: true },
+    );
 
     // Immediately release autoScroll on upward wheel gesture before smooth scroll even begins
     viewportEl.addEventListener(
       'wheel',
       (e) => {
         clearResizeGraceOnUserInput();
+        stopScrollMotion();
         if (!viewportEl || e.deltaY >= 0 || !autoScroll) return;
         const vh = viewportEl.clientHeight || viewportHeight;
         const scrollable = (viewportEl.scrollHeight || 0) > vh + 2;
@@ -916,6 +972,8 @@ export function createVirtualChatController({
         const curScrollTop = viewportEl.scrollTop;
         const prevScrollTop = lastScrollTop;
         lastScrollTop = curScrollTop;
+        // Snap writes update lastScrollTop synchronously; only independent scrolls cancel.
+        if (Math.abs(curScrollTop - prevScrollTop) > 1) stopScrollMotion();
 
         const curClientH = viewportEl.clientHeight;
         const prevClientH = lastScrollClientHeight || viewportHeight;
@@ -1092,6 +1150,7 @@ export function createVirtualChatController({
       viewportWidth = measuredW;
     }
     if (reattached) {
+      stopScrollMotion();
       lastScrollTop = viewportEl.scrollTop;
       if (autoScroll) {
         needsBottomSnap = true;
@@ -1102,6 +1161,7 @@ export function createVirtualChatController({
       resizeObserver = new ResizeObserver((entries) => {
         const rect = entries[0]?.contentRect;
         if (!rect || rect.height <= 0) {
+          stopScrollMotion();
           wasHiddenBySize = true;
           return;
         }
@@ -1112,6 +1172,7 @@ export function createVirtualChatController({
         const heightChanged = nextH !== viewportHeight;
         const widthChanged = nextW > 0 && nextW !== viewportWidth;
         if (heightChanged || widthChanged || restoredFromHidden) {
+          stopScrollMotion();
           if (heightChanged || restoredFromHidden) {
             markViewportResized(nextH);
           }
@@ -1144,8 +1205,9 @@ export function createVirtualChatController({
     }
   }
 
-  function enqueuePendingAdds(items) {
+  function enqueuePendingAdds(items, liveSlide = false) {
     if (!items || items.length === 0) return;
+    pendingLiveSlide = liveSlide && (pendingAdds.length === 0 || pendingLiveSlide);
     pendingAdds.push(...items);
     // Keep background/hidden backlog bounded so resuming a tab stays instantaneous
     const pendingCap = autoScroll ? maxHistory + Math.max(0, trimBatch) : pausedMaxHistory;
@@ -1167,10 +1229,12 @@ export function createVirtualChatController({
 
     const liveViewportH = viewportEl.clientHeight;
     if (liveViewportH <= 0) {
+      stopScrollMotion();
       wasHiddenBySize = true;
       return;
     }
     if (liveViewportH !== viewportHeight) {
+      stopScrollMotion();
       markViewportResized(liveViewportH);
       viewportHeight = liveViewportH;
       if (autoScroll) {
@@ -1180,26 +1244,25 @@ export function createVirtualChatController({
       lastScrollClientHeight = liveViewportH;
     }
 
-    // Trim the model first. Large bursts can evict part of the incoming batch
-    // immediately, and old rows can be reused in this same frame.
-    // One existing rAF/timer chain, not a timer per message. Drain a large
-    // visible live response over at most six slices. Never extend the original
-    // deadline on new arrivals; slow frames and hidden/resumed tabs catch up.
-    const timeLeft = autoScroll ? liveBurstDeadline - lastRenderAt : 0;
-    const slices =
-      timeLeft > 0
-        ? Math.min(liveSlicesLeft, Math.ceil(pendingAdds.length / 10), 1 + Math.ceil(timeLeft / 80))
-        : 1;
-    const incoming =
-      slices > 1 ? pendingAdds.splice(0, Math.ceil(pendingAdds.length / slices)) : pendingAdds;
-    const added = model.appendItems(incoming);
-    if (slices <= 1) {
-      pendingAdds.length = 0;
-      liveBurstDeadline = 0;
-    } else {
-      liveSlicesLeft--;
-      scheduleRender();
-    }
+    const canSlide =
+      pendingLiveSlide &&
+      autoScroll &&
+      !needsBottomSnap &&
+      !needsTrimToMax &&
+      !scrollbarDrag &&
+      !wasHiddenBySize &&
+      rowByUid.size > 0 &&
+      dirtyUids.size === 0 &&
+      !motionPreference?.matches &&
+      typeof listEl.animate === 'function' &&
+      viewportEl.clientWidth === viewportWidth;
+    const previousBottom = lastScrollTop;
+    const hadLayoutChanges = dirtyUids.size > 0;
+    pendingLiveSlide = false;
+
+    // Trim the model first, so old rows can be reused in this same frame.
+    const added = model.appendItems(pendingAdds);
+    pendingAdds.length = 0;
     const evicted = needsTrimToMax
       ? model.trimToMax()
       : model.evictOverflow({ paused: !autoScroll });
@@ -1243,12 +1306,20 @@ export function createVirtualChatController({
       dirtyUids.clear();
     }
 
-    // Pin to bottom in one pass with zero forced offsetHeight measurement
+    // Keep the real scroll position at the bottom. Animate only the inner visual
+    // offset, using the real delta so wrapped/two-line rows need no height probes.
     if (autoScroll && needsBottomSnap) {
       needsBottomSnap = false;
       snapToBottom();
-    } else if (autoScroll) {
-      lastScrollTop = viewportEl.scrollTop;
+      const delta = lastScrollTop - previousBottom;
+      if (canSlide && added.length > 0 && evicted.length === 0 && delta > 0) {
+        playScrollMotion(delta);
+      } else if (added.length || evicted.length || hadLayoutChanges) {
+        cancelScrollMotion();
+      }
+    } else {
+      if (hadLayoutChanges || evicted.length) cancelScrollMotion();
+      if (autoScroll) lastScrollTop = viewportEl.scrollTop;
     }
 
     if (scrollBtnEl && scrollBtnEl.hidden !== autoScroll) {
@@ -1305,7 +1376,7 @@ export function createVirtualChatController({
     return '';
   }
 
-  function emitToFlowChat(items) {
+  function emitToFlowChat(items, spreadMs = 160) {
     if (typeof onFlowMessages !== 'function' || !items?.length) return;
     if (!shouldSendFlow()) {
       // Remember skipped ids so a repeated continuation can't replay stale chat.
@@ -1322,11 +1393,11 @@ export function createVirtualChatController({
       if (!flowMsg) continue;
       const dedupeId = getFlowDedupeId(item);
       if (dedupeId && !rememberFlowId(dedupeId)) continue;
-      if (!shouldShowFlowMessage(flowMsg.kind, flowSettings)) continue;
+      if (item.deleted || !shouldShowFlowMessage(flowMsg.kind, flowSettings)) continue;
       batch.push(
         Object.assign({}, flowMsg, {
           id: dedupeId || undefined,
-          delayMs: items.length > 1 ? Math.min(180, Math.round((i / items.length) * 160)) : 0,
+          delayMs: items.length > 1 ? Math.round((i / items.length) * spreadMs) : 0,
         }),
       );
     }
@@ -1335,6 +1406,25 @@ export function createVirtualChatController({
       onFlowMessages(batch);
     }
   }
+
+  const livePresentation = createLivePresentation({
+    now: getNowMs,
+    setTimer: nativeSetTimeout,
+    clearTimer: nativeClearTimeout,
+    maxRows: maxHistory + Math.max(0, trimBatch),
+    canPace: () => isMounted && autoScroll && !doc.hidden && !wasHiddenBySize,
+    onSlice(items, emitFlow, paced = false) {
+      enqueuePendingAdds(items, emitFlow && !doc.hidden);
+      scheduleRender();
+      if (emitFlow && !doc.hidden) emitToFlowChat(items, paced ? 64 : 160);
+      else {
+        // Do not send queued items to the overlay after returning to the tab.
+        for (const item of items) {
+          if (item.flowMsg) rememberFlowId(getFlowDedupeId(item));
+        }
+      }
+    },
+  });
 
   // ---- Replay Timeline Scheduler (for /live_chat_replay) ----
   const REPLAY_FLOW_WINDOW_MS = 2500;
@@ -1491,6 +1581,7 @@ export function createVirtualChatController({
       return;
     }
 
+    stopScrollMotion();
     if (Number.isFinite(targetTimeMs) && hasPlaybackSync) {
       const curMs = getCurrentReplayTimeMs();
       // 1. In-place micro-seek (e.g. MSE quality/resolution switch): keep buffered replay queue & chat intact
@@ -1532,7 +1623,7 @@ export function createVirtualChatController({
     replaySeenIds.clear();
     flowSeenIds.clear();
     pendingAdds = [];
-    liveBurstDeadline = 0;
+    livePresentation.reset();
     dirtyUids.clear();
     model.clear();
     for (const rec of rowByUid.values()) {
@@ -1552,26 +1643,62 @@ export function createVirtualChatController({
   function handleInterceptedPayload(payload) {
     if (!payload) return;
 
-    // 1. Live additions
-    if (payload.adds && payload.adds.length > 0) {
-      const live =
-        !payload.isInitial && payload.source === 'get_live_chat' && !payload.replayAdds?.length;
-      if (!live || doc.hidden || !autoScroll || !isMounted || wasHiddenBySize) {
-        liveBurstDeadline = 0;
-      } else if (!pendingAdds.length && payload.adds.length >= LIVE_BURST_MIN_ROWS) {
-        liveBurstDeadline = getNowMs() + LIVE_BURST_SPAN_MS;
-        liveSlicesLeft = 6;
-      }
-      enqueuePendingAdds(payload.adds);
-      scheduleRender(payload.source === 'send_message');
-      // Suppress initial history dump on Flow Chat so opening a stream doesn't flood the video
-      if (payload.isInitial) {
-        for (let i = 0; i < payload.adds.length; i++) {
-          const id = getFlowDedupeId(payload.adds[i]);
-          if (id) rememberFlowId(id);
+    const live =
+      !payload.isInitial &&
+      payload.source === 'get_live_chat' &&
+      !payload.replayAdds?.length &&
+      !doc.location?.pathname?.startsWith('/live_chat_replay');
+
+    // Apply moderation before dispatching any remaining cohort or fresh add.
+    let transformItem = null;
+    if (
+      payload.deletesById?.length ||
+      payload.deletesByAuthor?.length ||
+      payload.replacements?.length
+    ) {
+      const ids = new Set(payload.deletesById);
+      const authors = new Set(payload.deletesByAuthor);
+      const replacements = new Map(
+        payload.replacements?.map((rep) => [rep.targetItemId, rep.item]),
+      );
+      transformItem = (item) => {
+        if (replacements.has(item.id)) return replacements.get(item.id);
+        if (ids.has(item.id) || authors.has(item.authorExternalChannelId)) {
+          return { ...item, deleted: true };
         }
+        return item;
+      };
+      livePresentation.updatePending(transformItem);
+      if (live) {
+        for (let i = 0; i < pendingAdds.length; i++) pendingAdds[i] = transformItem(pendingAdds[i]);
+      }
+    }
+
+    // 1. Live additions
+    if (
+      payload.isInitial ||
+      payload.replayAdds?.length ||
+      payload.source === 'get_live_chat_replay'
+    ) {
+      livePresentation.reset({ preserveRows: true });
+    }
+    if (payload.adds?.length > 0) {
+      const adds = live && transformItem ? payload.adds.map(transformItem) : payload.adds;
+      if (live && !doc.hidden) {
+        livePresentation.enqueue(adds);
       } else {
-        emitToFlowChat(payload.adds);
+        // Own sends (and non-paced updates) cannot overtake earlier rows.
+        livePresentation.flush(!doc.hidden);
+        enqueuePendingAdds(adds);
+        scheduleRender(payload.source === 'send_message');
+        if (payload.isInitial) {
+          for (const item of adds) {
+            const id = getFlowDedupeId(item);
+            if (id) rememberFlowId(id);
+          }
+        } else {
+          emitToFlowChat(adds);
+        }
       }
     }
 
@@ -1623,27 +1750,11 @@ export function createVirtualChatController({
       }
     }
 
-    // 3. Moderation can target rows still waiting for their first frame.
-    if (
-      pendingAdds.length &&
-      (payload.deletesById?.length ||
-        payload.deletesByAuthor?.length ||
-        payload.replacements?.length)
-    ) {
-      const ids = new Set(payload.deletesById);
-      const authors = new Set(payload.deletesByAuthor);
-      const replacements = new Map(
-        payload.replacements?.map((rep) => [rep.targetItemId, rep.item]),
-      );
-      for (let i = 0; i < pendingAdds.length; i++) {
-        const item = pendingAdds[i];
-        if (replacements.has(item.id)) {
-          pendingAdds[i] = replacements.get(item.id);
-        } else if (ids.has(item.id) || authors.has(item.authorExternalChannelId)) {
-          pendingAdds[i] = { ...item, deleted: true };
-        }
-      }
+    // 3. Preserve replay's existing post-queue moderation ordering.
+    if (!live && transformItem) {
+      for (let i = 0; i < pendingAdds.length; i++) pendingAdds[i] = transformItem(pendingAdds[i]);
     }
+    // Update moderation targets that already have rendered rows.
     let mutatedExisting = false;
     if (payload.deletesById) {
       for (let i = 0; i < payload.deletesById.length; i++) {
@@ -1679,7 +1790,8 @@ export function createVirtualChatController({
   }
 
   const onVisibilityChange = () => {
-    liveBurstDeadline = 0;
+    stopScrollMotion();
+    livePresentation.reset({ preserveRows: true });
     if (!doc.hidden) {
       if (autoScroll) {
         needsBottomSnap = true;
@@ -1713,6 +1825,7 @@ export function createVirtualChatController({
       next.lineHeight !== design.lineHeight;
 
     if (!changed) return;
+    stopScrollMotion();
     design = next;
     syncDesignToRoot();
 
@@ -1731,6 +1844,7 @@ export function createVirtualChatController({
   }
 
   function refreshViewport() {
+    stopScrollMotion();
     if (!rootEl || !rootEl.isConnected) {
       mountIntoHost();
     }
@@ -1755,6 +1869,9 @@ export function createVirtualChatController({
   }
 
   function destroy() {
+    motionPreference?.removeEventListener?.('change', onMotionPreferenceChange);
+    stopScrollMotion();
+    livePresentation.reset();
     stopReplayTimer();
     clearFallbackClockTimer();
     if (renderRafId) {
