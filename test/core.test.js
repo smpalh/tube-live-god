@@ -38,6 +38,7 @@ describe('settings', () => {
       customEmojiOpacity: 2,
       duration: 20,
       displayArea: 10,
+      autoLikeSubscribed: 0,
     });
 
     expect(s.enabled).toBe(false);
@@ -50,6 +51,8 @@ describe('settings', () => {
     expect(s.customEmojiOpacity).toBe(1);
     expect(s.duration).toBe(12);
     expect(s.displayArea).toBe(25);
+    expect(s.autoLikeSubscribed).toBe(false);
+    expect(DEFAULT_SETTINGS.autoLikeSubscribed).toBe(true);
   });
 
   it('sanitizes custom fonts and builds text shadow', () => {

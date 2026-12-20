@@ -15,6 +15,7 @@ import {
 } from '../shared/settings.js';
 import { createGenerationalSet, extractVideoIdFromUrl, isWatchPagePath } from '../shared/utils.js';
 import { injectStyles } from '../styles/inject.js';
+import { createAutoLikeController } from './auto-like.js';
 import { createDanmakuEngine } from './danmaku-engine.js';
 import { createMetricsCache } from './metrics-cache.js';
 import { createPlayerUIController } from './player-ui.js';
@@ -274,6 +275,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     }
     applyOverlayStyles();
     theaterHeader?.sync();
+    autoLike?.sync();
     playerUI.updateControlIndicators();
     danmaku.enforceCommentLimit();
     if (!settings.enabled) {
@@ -317,13 +319,15 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
   function getCurrentWatchVideoId() {
     const fromUrl = extractVideoIdFromUrl(window.location.href);
     if (fromUrl) return fromUrl;
-    const flexyId = document.querySelector('ytd-watch-flexy')?.getAttribute('video-id') || '';
+    const flexyId =
+      document.querySelector('ytd-watch-flexy, ytd-watch-grid')?.getAttribute('video-id') || '';
     if (flexyId) return flexyId;
     return '';
   }
 
   let watchChatMonitor = null;
   let theaterHeader = null;
+  let autoLike = null;
 
   const directChatClient = createEmbedChatClient({
     isEmbed,
@@ -355,6 +359,11 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       isEnabled: () => settings.theaterHideHeader,
       isHideScrollbarEnabled: () => settings.hideScrollbar,
       getChatPanelWidth: () => settings.chatPanelWidth,
+    });
+    autoLike = createAutoLikeController({
+      isWatchPage: isWatchLikePage,
+      isEnabled: () => settings.autoLikeSubscribed,
+      getVideoId: getCurrentWatchVideoId,
     });
   }
 
@@ -678,6 +687,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       watchChatMonitor.stop();
     }
     theaterHeader?.sync();
+    autoLike?.stopForNavigation();
     directChatClient.destroy();
     if (resizeObserver) {
       resizeObserver.disconnect();
@@ -720,6 +730,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
 
     injectStyles();
     theaterHeader?.sync();
+    autoLike?.sync();
 
     if (playerEl !== player) {
       if (resizeObserver) {
@@ -894,6 +905,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
 
   document.addEventListener('visibilitychange', () => {
     syncChatFrameState();
+    autoLike?.sync();
   });
 
   if (typeof GM_addValueChangeListener === 'function') {
@@ -909,6 +921,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       }
       applyOverlayStyles();
       theaterHeader?.sync();
+      autoLike?.sync();
       playerUI.updateControlIndicators();
       danmaku.enforceCommentLimit();
       if (!settings.enabled) {
@@ -930,7 +943,11 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     window.addEventListener('yt-navigate-start', () => {
       watchChatMonitor?.resetForNavigation();
       theaterHeader?.sync();
+      autoLike?.stopForNavigation();
       directChatClient.sync();
+    });
+    window.addEventListener('yt-page-data-updated', () => {
+      autoLike?.sync();
     });
   }
 
@@ -947,12 +964,14 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       injectStyles();
       theaterHeader?.sync();
       watchChatMonitor?.resetForNavigation();
+      autoLike?.resetForNavigation();
       directChatClient.handleVideoChange();
       startPlayerBootstrap();
       setTimeout(() => {
         if (isWatchLikePage()) {
           attachToPlayer();
           watchChatMonitor?.evaluateNow();
+          autoLike?.sync();
           syncChatFrameState(true);
         }
       }, 250);
@@ -1004,6 +1023,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
   if (isWatchLikePage()) {
     injectStyles();
     theaterHeader?.sync();
+    autoLike?.sync();
     startPlayerBootstrap();
   }
 }

@@ -118,6 +118,12 @@ export function createSettingsPanelController({
     panelRefs.hideScrollbarSwitch.setAttribute('aria-checked', String(settings.hideScrollbar));
     panelRefs.hideScrollbarVal.textContent = settings.hideScrollbar ? 'ON' : 'OFF';
 
+    panelRefs.autoLikeSubscribedSwitch.setAttribute(
+      'aria-checked',
+      String(settings.autoLikeSubscribed),
+    );
+    panelRefs.autoLikeSubscribedVal.textContent = settings.autoLikeSubscribed ? 'ON' : 'OFF';
+
     if (document.activeElement !== panelRefs.chatPanelWidthInput) {
       panelRefs.chatPanelWidthInput.value = String(settings.chatPanelWidth);
     }
@@ -595,6 +601,11 @@ export function createSettingsPanelController({
       'スクロールバーを非表示',
       '視聴ページ右端のスクロールバーを非表示にして画面の削れを防ぎます（ホイールやキーボードで通常どおりスクロールできます）。',
     );
+    const autoLikeSubscribed = buildOptimizerSwitchRow(
+      'autoLikeSubscribed',
+      '登録チャンネルを自動高評価',
+      '登録しているチャンネルの動画やライブを視聴しているときに自動で高評価します（すでに高評価・低評価済みの場合は変更しません）。',
+    );
 
     // ---- Display / Layout Tab ----
     const chatPanelWidthVal = el('span', { className: 'ytfc-val' });
@@ -688,6 +699,7 @@ export function createSettingsPanelController({
           {
             theaterHideHeader: DEFAULT_SETTINGS.theaterHideHeader,
             hideScrollbar: DEFAULT_SETTINGS.hideScrollbar,
+            autoLikeSubscribed: DEFAULT_SETTINGS.autoLikeSubscribed,
             chatPanelWidth: DEFAULT_SETTINGS.chatPanelWidth,
           },
           { refreshPanel: true },
@@ -1061,6 +1073,7 @@ export function createSettingsPanelController({
     ]);
 
     const displayPane = el('div', { className: 'ytfc-tab-pane', role: 'tabpanel', hidden: '' }, [
+      autoLikeSubscribed.row,
       theaterHideHeader.row,
       hideScrollbar.row,
       chatPanelWidthRow,
@@ -1206,6 +1219,8 @@ export function createSettingsPanelController({
       theaterHideHeaderVal: theaterHideHeader.valEl,
       hideScrollbarSwitch: hideScrollbar.switchEl,
       hideScrollbarVal: hideScrollbar.valEl,
+      autoLikeSubscribedSwitch: autoLikeSubscribed.switchEl,
+      autoLikeSubscribedVal: autoLikeSubscribed.valEl,
       chatPanelWidthInput,
       chatPanelWidthVal,
       chatWidthPresetBtns,

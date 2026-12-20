@@ -116,6 +116,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   optHideChatAvatars: false, // Optionally hide author avatars in virtual chat for extra lightweighting
   theaterHideHeader: true, // Auto-hide YouTube masthead in theater mode & reveal on top-edge hover
   hideScrollbar: true, // Hide scrollbars on watch pages & live chat so full width is usable
+  autoLikeSubscribed: true, // Auto-like videos and live streams from subscribed channels
   chatPanelWidth: DEFAULT_CHAT_PANEL_WIDTH, // 240..600 px (402 = YouTube default width)
   // Virtual Chat Appearance Settings
   chatFontPreset: 'gothic', // Reuses FONT_PRESETS ids
