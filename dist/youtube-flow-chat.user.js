@@ -2,7 +2,7 @@
 // @name         YouTube Live God (Lightweight Engine + Flow Chat)
 // @name:ja      YouTube Live 軽量化＋フローチャット統合版
 // @namespace    https://github.com/youtube-flow-chat
-// @version      3.4.2
+// @version      3.4.3
 // @updateURL    https://raw.githubusercontent.com/smpalh/tube-live-god/main/dist/youtube-flow-chat.user.js
 // @downloadURL  https://raw.githubusercontent.com/smpalh/tube-live-god/main/dist/youtube-flow-chat.user.js
 // @description  Unified YouTube Live performance optimizer (virtual-scroll lightweight chat, rAF timer tamer, resource lock unholder, render/memory optimization) and Niconico-style flowing chat with Holodex embed support.
@@ -5861,7 +5861,10 @@
   display: none !important;
 }
 
-.ytfc-no-hover-dimming #player-control-overlay .player-controls-background {
+/* The embed's top gradient can contain the title itself. */
+.ytfc-no-hover-dimming .player-controls-background,
+.ytfc-no-hover-dimming .ytPfpControlsGradientTop,
+.ytfc-no-hover-dimming .ytmCuedOverlayGradient {
   background-image: none !important;
 }
 

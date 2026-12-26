@@ -3,7 +3,10 @@
   display: none !important;
 }
 
-.ytfc-no-hover-dimming #player-control-overlay .player-controls-background {
+/* The embed's top gradient can contain the title itself. */
+.ytfc-no-hover-dimming .player-controls-background,
+.ytfc-no-hover-dimming .ytPfpControlsGradientTop,
+.ytfc-no-hover-dimming .ytmCuedOverlayGradient {
   background-image: none !important;
 }
 
