@@ -2,7 +2,7 @@
 // @name         YouTube Live God (Lightweight Engine + Flow Chat)
 // @name:ja      YouTube Live 軽量化＋フローチャット統合版
 // @namespace    https://github.com/youtube-flow-chat
-// @version      3.4.0
+// @version      3.4.1
 // @updateURL    https://raw.githubusercontent.com/smpalh/tube-live-god/main/dist/youtube-flow-chat.user.js
 // @downloadURL  https://raw.githubusercontent.com/smpalh/tube-live-god/main/dist/youtube-flow-chat.user.js
 // @description  Unified YouTube Live performance optimizer (virtual-scroll lightweight chat, rAF timer tamer, resource lock unholder, render/memory optimization) and Niconico-style flowing chat with Holodex embed support.
@@ -9202,12 +9202,12 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 				role: "tabpanel",
 				hidden: ""
 			}, [
-				autoLikeSubscribed.row,
+				!isEmbed && autoLikeSubscribed.row,
 				disableHoverDimming.row,
-				theaterHideHeader.row,
-				hideScrollbar.row,
-				chatPanelWidthRow,
-				el("div", { className: "ytfc-actions" }, [displayResetBtn])
+				!isEmbed && theaterHideHeader.row,
+				!isEmbed && hideScrollbar.row,
+				!isEmbed && chatPanelWidthRow,
+				!isEmbed && el("div", { className: "ytfc-actions" }, [displayResetBtn])
 			]);
 			const optPane = el("div", {
 				className: "ytfc-tab-pane",
@@ -9225,7 +9225,7 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 			]);
 			let activeTab = "flow";
 			function selectTab(nextTab) {
-				activeTab = nextTab === "chat" || nextTab === "opt" || !isEmbed && nextTab === "display" ? nextTab : "flow";
+				activeTab = nextTab === "chat" || nextTab === "opt" || nextTab === "display" ? nextTab : "flow";
 				flowTabBtn.setAttribute("aria-selected", String(activeTab === "flow"));
 				chatTabBtn.setAttribute("aria-selected", String(activeTab === "chat"));
 				displayTabBtn.setAttribute("aria-selected", String(activeTab === "display"));
@@ -9263,7 +9263,6 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 				role: "tab",
 				className: "ytfc-tab-btn",
 				"aria-selected": "false",
-				hidden: isEmbed ? "" : void 0,
 				textContent: "表示",
 				onClick: (e) => {
 					e.stopPropagation();

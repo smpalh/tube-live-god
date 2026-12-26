@@ -1106,12 +1106,12 @@ export function createSettingsPanelController({
     ]);
 
     const displayPane = el('div', { className: 'ytfc-tab-pane', role: 'tabpanel', hidden: '' }, [
-      autoLikeSubscribed.row,
+      !isEmbed && autoLikeSubscribed.row,
       disableHoverDimming.row,
-      theaterHideHeader.row,
-      hideScrollbar.row,
-      chatPanelWidthRow,
-      el('div', { className: 'ytfc-actions' }, [displayResetBtn]),
+      !isEmbed && theaterHideHeader.row,
+      !isEmbed && hideScrollbar.row,
+      !isEmbed && chatPanelWidthRow,
+      !isEmbed && el('div', { className: 'ytfc-actions' }, [displayResetBtn]),
     ]);
 
     const optPane = el('div', { className: 'ytfc-tab-pane', role: 'tabpanel', hidden: '' }, [
@@ -1128,9 +1128,7 @@ export function createSettingsPanelController({
     let activeTab = 'flow';
     function selectTab(nextTab) {
       activeTab =
-        nextTab === 'chat' || nextTab === 'opt' || (!isEmbed && nextTab === 'display')
-          ? nextTab
-          : 'flow';
+        nextTab === 'chat' || nextTab === 'opt' || nextTab === 'display' ? nextTab : 'flow';
       flowTabBtn.setAttribute('aria-selected', String(activeTab === 'flow'));
       chatTabBtn.setAttribute('aria-selected', String(activeTab === 'chat'));
       displayTabBtn.setAttribute('aria-selected', String(activeTab === 'display'));
@@ -1169,7 +1167,6 @@ export function createSettingsPanelController({
       role: 'tab',
       className: 'ytfc-tab-btn',
       'aria-selected': 'false',
-      hidden: isEmbed ? '' : undefined,
       textContent: '表示',
       onClick: (e) => {
         e.stopPropagation();

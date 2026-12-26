@@ -7,6 +7,7 @@ import {
   isNativeSubPanel,
 } from '../src/player/player-ui.js';
 import { DEFAULT_SETTINGS } from '../src/shared/constants.js';
+import { createSettingsPanelController } from '../src/player/settings-panel.js';
 
 function matchesSingleSelector(node, sel) {
   const trimmed = sel.trim();
@@ -126,6 +127,7 @@ function createMockNode(tagName = 'DIV') {
 
   const node = {
     nodeType: 1,
+    dataset: {},
     tagName: String(tagName).toUpperCase(),
     id: '',
     type: '',
@@ -414,6 +416,29 @@ describe('player-ui gear settings menu integration', () => {
 
     return { player, menu, mainPanel, mainPanelMenu, customPanel, syncSettingsPanelUI, ui };
   }
+
+  it('lets Holodex embeds toggle dimming without exposing watch-page settings', () => {
+    const updateSettings = vi.fn();
+    const panel = createSettingsPanelController({
+      isEmbed: true,
+      getSettings: () => DEFAULT_SETTINGS,
+      getComputedFontSizePx: () => 24,
+      updateSettings,
+    }).buildCustomSettingsPanel();
+    const tab = panel.querySelectorAll('[role="tab"]').find((btn) => btn.textContent === '表示');
+    expect(tab.hasAttribute('hidden')).toBe(false);
+    tab.dispatchEvent({ type: 'click', stopPropagation() {} });
+    const pane = panel.querySelectorAll('[role="tabpanel"]').find((item) => !item.hidden);
+    expect(pane.querySelectorAll('[role="switch"]')).toHaveLength(1);
+    pane.querySelector('[aria-label="ホバー時の暗転を無効化"]').dispatchEvent({
+      type: 'click',
+      stopPropagation() {},
+    });
+    expect(updateSettings).toHaveBeenCalledWith(
+      { disableHoverDimming: true },
+      { refreshPanel: true },
+    );
+  });
 
   it('strictly distinguishes main panel from Quality / Speed sub-panels', () => {
     const menu = createMockNode('DIV');
