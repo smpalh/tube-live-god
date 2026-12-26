@@ -4,9 +4,14 @@ YouTube Live の徹底的な軽量化（軽量独自チャット・rAF タイマ
 
 ビルド・テスト・リント・フォーマットは **Vite+ (`vite-plus`)**（Vite / Rolldown / Vitest / Oxlint / Oxfmt）で一元管理しています。
 
+## インストールと更新
+
+Tampermonkey を入れたブラウザで [最新版をインストール](https://raw.githubusercontent.com/smpalh/tube-live-god/main/dist/youtube-flow-chat.user.js) し、開いている YouTube タブを再読み込みします。
+ローカルファイルから導入した場合も、初回だけこのリンクから上書きしてください。以後は Tampermonkey の更新設定に従って新版を確認します。
+
 ## 古い PC での視聴
 
-1. ビルドした `dist/youtube-flow-chat.user.js` を Tampermonkey などにインストールし、開いている YouTube タブを再読み込みします。
+1. YouTube のライブ配信を開きます。
 2. プレイヤーの歯車 →「コメント流し・軽量化」→「軽量化」で「低 CPU モード」を切り替えられます。初期値は ON です。動画上のコメントを同時に最大 36 件（OFF 時は 120 件）に制限し、混雑時は通常コメントを優先します。スパチャ（ステッカーを含む）とメンバーシップのコメント流しは初期設定で OFF です。保存済みの設定は引き継ぎます。ON にした場合も、空き枠がなくなれば通常コメントに枠を譲ります。チャット欄には引き続き本文を表示します。
 3. さらに負荷を下げたい場合は「チャット」タブで「アイコンを表示」を OFF にするか、動画上のコメント流しを OFF にできます。
 
@@ -90,6 +95,11 @@ YouTube Live の徹底的な軽量化（軽量独自チャット・rAF タイマ
 ```bash
 npm install
 ```
+
+### 新版の公開
+
+`npm version patch --no-git-tag-version` でバージョンを上げ、`npm run build` を実行します。
+ソースの変更と一緒に `package.json`、`package-lock.json`、`dist/youtube-flow-chat.user.js` をコミットし、`main` に反映すると公開されます。
 
 ### コマンド一覧
 

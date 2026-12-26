@@ -3,6 +3,8 @@
 // @name:ja      YouTube Live 軽量化＋フローチャット統合版
 // @namespace    https://github.com/youtube-flow-chat
 // @version      {{VERSION}}
+// @updateURL    https://raw.githubusercontent.com/smpalh/tube-live-god/main/dist/youtube-flow-chat.user.js
+// @downloadURL  https://raw.githubusercontent.com/smpalh/tube-live-god/main/dist/youtube-flow-chat.user.js
 // @description  Unified YouTube Live performance optimizer (virtual-scroll lightweight chat, rAF timer tamer, resource lock unholder, render/memory optimization) and Niconico-style flowing chat with Holodex embed support.
 // @description:ja 通常コメントを優先して動画上に流し、関連動画プレビューやチャットの描画負荷を抑えます。視聴履歴の送信は YouTube に任せます。Holodex 埋め込み対応。
 // @author       youtube-flow-chat
