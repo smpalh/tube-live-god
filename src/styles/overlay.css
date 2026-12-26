@@ -1,9 +1,13 @@
-/* Danmaku Overlay Container (Compositor-driven WAAPI) */
-#movie_player.ytfc-no-hover-dimming .ytp-gradient-top,
-#movie_player.ytfc-no-hover-dimming .ytp-gradient-bottom {
+.ytfc-no-hover-dimming #movie_player .ytp-gradient-top,
+.ytfc-no-hover-dimming #movie_player .ytp-gradient-bottom {
   display: none !important;
 }
 
+.ytfc-no-hover-dimming #player-control-overlay .player-controls-background {
+  background-image: none !important;
+}
+
+/* Danmaku Overlay Container (Compositor-driven WAAPI) */
 #ytfc-overlay {
   position: absolute;
   inset: 0;

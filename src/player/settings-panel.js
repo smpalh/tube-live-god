@@ -630,7 +630,7 @@ export function createSettingsPanelController({
     const disableHoverDimming = buildOptimizerSwitchRow(
       'disableHoverDimming',
       'ホバー時の暗転を無効化',
-      '動画にマウスを重ねたとき、操作ボタンは表示したまま、映像の上下にかかる影を消します。',
+      '動画にマウスを重ねたとき、操作ボタンは表示したまま、映像にかかる影を消します。',
     );
     const autoLikeSubscribed = buildOptimizerSwitchRow(
       'autoLikeSubscribed',

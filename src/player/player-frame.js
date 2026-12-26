@@ -109,7 +109,11 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
 
   function applyOverlayStyles(force = false) {
     if (!overlayEl) return;
-    playerEl.classList.toggle('ytfc-no-hover-dimming', settings.disableHoverDimming);
+    // Holodex embed controls can sit outside #movie_player.
+    document.documentElement.classList.toggle(
+      'ytfc-no-hover-dimming',
+      settings.disableHoverDimming,
+    );
     const bounds = getVideoBounds(playerWidth, playerHeight, videoEl);
     const inset = `${(playerHeight - bounds.height) / 2}px ${(playerWidth - bounds.width) / 2}px`;
     videoBounds = bounds;
@@ -718,7 +722,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     }
     playerUI.detach();
     bindVideoEvents(null);
-    playerEl?.classList.remove('ytfc-no-hover-dimming');
+    document.documentElement.classList.remove('ytfc-no-hover-dimming');
     playerEl = null;
     overlayEl = null;
     overlayStyleCache = null;

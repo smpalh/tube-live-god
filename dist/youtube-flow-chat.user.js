@@ -2,7 +2,7 @@
 // @name         YouTube Live God (Lightweight Engine + Flow Chat)
 // @name:ja      YouTube Live 軽量化＋フローチャット統合版
 // @namespace    https://github.com/youtube-flow-chat
-// @version      3.4.1
+// @version      3.4.2
 // @updateURL    https://raw.githubusercontent.com/smpalh/tube-live-god/main/dist/youtube-flow-chat.user.js
 // @downloadURL  https://raw.githubusercontent.com/smpalh/tube-live-god/main/dist/youtube-flow-chat.user.js
 // @description  Unified YouTube Live performance optimizer (virtual-scroll lightweight chat, rAF timer tamer, resource lock unholder, render/memory optimization) and Niconico-style flowing chat with Holodex embed support.
@@ -5856,12 +5856,16 @@
 		};
 	}
 	// src/styles/inject.js
-	var COMBINED_CSS = `/* Danmaku Overlay Container (Compositor-driven WAAPI) */
-#movie_player.ytfc-no-hover-dimming .ytp-gradient-top,
-#movie_player.ytfc-no-hover-dimming .ytp-gradient-bottom {
+	var COMBINED_CSS = `.ytfc-no-hover-dimming #movie_player .ytp-gradient-top,
+.ytfc-no-hover-dimming #movie_player .ytp-gradient-bottom {
   display: none !important;
 }
 
+.ytfc-no-hover-dimming #player-control-overlay .player-controls-background {
+  background-image: none !important;
+}
+
+/* Danmaku Overlay Container (Compositor-driven WAAPI) */
 #ytfc-overlay {
   position: absolute;
   inset: 0;
@@ -8807,7 +8811,7 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 			const optDisableTicker = buildOptimizerSwitchRow("optDisableTicker", "スパチャティッカー停止", "チャット上部に固定されるスパチャ・メンシの進行バー再描画ループを停止し、スパチャ発生時の CPU 上昇を抑えます（本文はチャット欄へ表示）。");
 			const theaterHideHeader = buildOptimizerSwitchRow("theaterHideHeader", "シアター時ヘッダー自動非表示", "シアターモード時に上部ヘッダーを非表示にしてプレイヤーとチャットの表示領域を広げます。画面上端へマウスを合わせるとヘッダーを表示します。");
 			const hideScrollbar = buildOptimizerSwitchRow("hideScrollbar", "スクロールバーを非表示", "視聴ページ右端のスクロールバーを非表示にして画面の削れを防ぎます（ホイールやキーボードで通常どおりスクロールできます）。");
-			const disableHoverDimming = buildOptimizerSwitchRow("disableHoverDimming", "ホバー時の暗転を無効化", "動画にマウスを重ねたとき、操作ボタンは表示したまま、映像の上下にかかる影を消します。");
+			const disableHoverDimming = buildOptimizerSwitchRow("disableHoverDimming", "ホバー時の暗転を無効化", "動画にマウスを重ねたとき、操作ボタンは表示したまま、映像にかかる影を消します。");
 			const autoLikeSubscribed = buildOptimizerSwitchRow("autoLikeSubscribed", "登録チャンネルを自動高評価", "登録しているチャンネルの動画やライブを視聴しているときに自動で高評価します（すでに高評価・低評価済みの場合は変更しません）。");
 			const chatPanelWidthVal = el("span", { className: "ytfc-val" });
 			const chatWidthPresetBtns = CHAT_WIDTH_PRESETS.map((preset) => {
@@ -10351,7 +10355,7 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 		}
 		function applyOverlayStyles(force = false) {
 			if (!overlayEl) return;
-			playerEl.classList.toggle("ytfc-no-hover-dimming", settings.disableHoverDimming);
+			document.documentElement.classList.toggle("ytfc-no-hover-dimming", settings.disableHoverDimming);
 			const bounds = getVideoBounds(playerWidth, playerHeight, videoEl);
 			const inset = `${(playerHeight - bounds.height) / 2}px ${(playerWidth - bounds.width) / 2}px`;
 			videoBounds = bounds;
@@ -10824,7 +10828,7 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 			}
 			playerUI.detach();
 			bindVideoEvents(null);
-			playerEl?.classList.remove("ytfc-no-hover-dimming");
+			document.documentElement.classList.remove("ytfc-no-hover-dimming");
 			playerEl = null;
 			overlayEl = null;
 			overlayStyleCache = null;
