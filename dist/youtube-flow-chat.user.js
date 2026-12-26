@@ -2,7 +2,7 @@
 // @name         YouTube Live God (Lightweight Engine + Flow Chat)
 // @name:ja      YouTube Live 軽量化＋フローチャット統合版
 // @namespace    https://github.com/youtube-flow-chat
-// @version      3.4.3
+// @version      3.5.0
 // @updateURL    https://raw.githubusercontent.com/smpalh/tube-live-god/main/dist/youtube-flow-chat.user.js
 // @downloadURL  https://raw.githubusercontent.com/smpalh/tube-live-god/main/dist/youtube-flow-chat.user.js
 // @description  Unified YouTube Live performance optimizer (virtual-scroll lightweight chat, rAF timer tamer, resource lock unholder, render/memory optimization) and Niconico-style flowing chat with Holodex embed support.
@@ -160,6 +160,7 @@
 		theaterHideHeader: true,
 		hideScrollbar: true,
 		disableHoverDimming: false,
+		holodexAutoHide: false,
 		autoLikeSubscribed: true,
 		chatPanelWidth: 402,
 		chatFontPreset: "gothic",
@@ -427,6 +428,7 @@
 		s.theaterHideHeader = Boolean(s.theaterHideHeader);
 		s.hideScrollbar = Boolean(s.hideScrollbar);
 		s.disableHoverDimming = Boolean(s.disableHoverDimming);
+		s.holodexAutoHide = Boolean(s.holodexAutoHide);
 		s.autoLikeSubscribed = Boolean(s.autoLikeSubscribed);
 		s.chatPanelWidth = Math.round(clamp(Number.isFinite(Number(s.chatPanelWidth)) ? Number(s.chatPanelWidth) : 402, 240, 600));
 		if (!FONT_PRESETS.some((p) => p.id === s.chatFontPreset)) s.chatFontPreset = DEFAULT_SETTINGS.chatFontPreset;
@@ -5868,6 +5870,14 @@
   background-image: none !important;
 }
 
+.ytfc-controls-idle #player-controls,
+.ytfc-controls-idle
+  #movie_player
+  :is(.ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 /* Danmaku Overlay Container (Compositor-driven WAAPI) */
 #ytfc-overlay {
   position: absolute;
@@ -7546,6 +7556,49 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 			triggerFullDemoComments
 		};
 	}
+	// src/player/embed-auto-hide.js
+	function bindEmbedAutoHide(video) {
+		const root = document.documentElement;
+		const controller = new AbortController();
+		const options = {
+			capture: true,
+			signal: controller.signal
+		};
+		let timer;
+		function show() {
+			clearTimeout(timer);
+			root.classList.remove("ytfc-controls-idle");
+		}
+		function hide() {
+			clearTimeout(timer);
+			if (video.paused || video.ended || video.seeking) return;
+			if (document.querySelector("#movie_player.ytp-settings-shown, #ytfc-embed-modal:not([hidden])")) return;
+			if (document.querySelector("#bottom-sheet-wrapper [role=\"menu\"]")?.getClientRects().length) return;
+			root.classList.add("ytfc-controls-idle");
+		}
+		function move(event) {
+			show();
+			if (!event.buttons && !video.paused) timer = setTimeout(() => {
+				if (!document.querySelector("#player-controls :is(button, a, [role=\"slider\"]):hover, .ytp-chrome-bottom:hover")) hide();
+			}, 3e3);
+		}
+		root.addEventListener("mouseenter", move, { signal: controller.signal });
+		root.addEventListener("mouseleave", (event) => {
+			if (!event.buttons) hide();
+		}, { signal: controller.signal });
+		for (const type of ["mousemove", "mouseup"]) document.addEventListener(type, move, options);
+		for (const type of [
+			"mousedown",
+			"keydown",
+			"touchstart",
+			"focusin"
+		]) document.addEventListener(type, show, options);
+		video.addEventListener("pause", show, options);
+		return () => {
+			controller.abort();
+			show();
+		};
+	}
 	// src/player/metrics-cache.js
 	var MAX_FONT_BUCKETS = 8;
 	var MAX_TEXT_FRAGMENT_CACHE = 15e3;
@@ -8419,6 +8472,8 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 			panelRefs.hideScrollbarVal.textContent = settings.hideScrollbar ? "ON" : "OFF";
 			panelRefs.disableHoverDimmingSwitch.setAttribute("aria-checked", String(settings.disableHoverDimming));
 			panelRefs.disableHoverDimmingVal.textContent = settings.disableHoverDimming ? "ON" : "OFF";
+			panelRefs.holodexAutoHideSwitch.setAttribute("aria-checked", String(settings.holodexAutoHide));
+			panelRefs.holodexAutoHideVal.textContent = settings.holodexAutoHide ? "ON" : "OFF";
 			panelRefs.autoLikeSubscribedSwitch.setAttribute("aria-checked", String(settings.autoLikeSubscribed));
 			panelRefs.autoLikeSubscribedVal.textContent = settings.autoLikeSubscribed ? "ON" : "OFF";
 			if (document.activeElement !== panelRefs.chatPanelWidthInput) panelRefs.chatPanelWidthInput.value = String(settings.chatPanelWidth);
@@ -8815,6 +8870,7 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 			const theaterHideHeader = buildOptimizerSwitchRow("theaterHideHeader", "シアター時ヘッダー自動非表示", "シアターモード時に上部ヘッダーを非表示にしてプレイヤーとチャットの表示領域を広げます。画面上端へマウスを合わせるとヘッダーを表示します。");
 			const hideScrollbar = buildOptimizerSwitchRow("hideScrollbar", "スクロールバーを非表示", "視聴ページ右端のスクロールバーを非表示にして画面の削れを防ぎます（ホイールやキーボードで通常どおりスクロールできます）。");
 			const disableHoverDimming = buildOptimizerSwitchRow("disableHoverDimming", "ホバー時の暗転を無効化", "動画にマウスを重ねたとき、操作ボタンは表示したまま、映像にかかる影を消します。");
+			const holodexAutoHide = buildOptimizerSwitchRow("holodexAutoHide", "操作バーの非表示をYouTubeに合わせる", "再生中、マウスを止めると約3秒後に、プレイヤーから離すとすぐにタイトルと操作バーを隠します。");
 			const autoLikeSubscribed = buildOptimizerSwitchRow("autoLikeSubscribed", "登録チャンネルを自動高評価", "登録しているチャンネルの動画やライブを視聴しているときに自動で高評価します（すでに高評価・低評価済みの場合は変更しません）。");
 			const chatPanelWidthVal = el("span", { className: "ytfc-val" });
 			const chatWidthPresetBtns = CHAT_WIDTH_PRESETS.map((preset) => {
@@ -9211,6 +9267,7 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 			}, [
 				!isEmbed && autoLikeSubscribed.row,
 				disableHoverDimming.row,
+				isEmbed && holodexAutoHide.row,
 				!isEmbed && theaterHideHeader.row,
 				!isEmbed && hideScrollbar.row,
 				!isEmbed && chatPanelWidthRow,
@@ -9354,6 +9411,8 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 				hideScrollbarVal: hideScrollbar.valEl,
 				disableHoverDimmingSwitch: disableHoverDimming.switchEl,
 				disableHoverDimmingVal: disableHoverDimming.valEl,
+				holodexAutoHideSwitch: holodexAutoHide.switchEl,
+				holodexAutoHideVal: holodexAutoHide.valEl,
 				autoLikeSubscribedSwitch: autoLikeSubscribed.switchEl,
 				autoLikeSubscribedVal: autoLikeSubscribed.valEl,
 				chatPanelWidthInput,
@@ -10321,6 +10380,14 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 		if (isEmbed) settings = Object.assign({}, settings, { enabled: false });
 		let playerEl = null;
 		let videoEl = null;
+		let unbindAutoHide = null;
+		function syncAutoHide() {
+			if (isEmbed && settings.holodexAutoHide && videoEl) unbindAutoHide ??= bindEmbedAutoHide(videoEl);
+			else {
+				unbindAutoHide?.();
+				unbindAutoHide = null;
+			}
+		}
 		let overlayEl = null;
 		let resizeObserver = null;
 		let bootstrapObserver = null;
@@ -10490,6 +10557,7 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 				settings
 			});
 			applyOverlayStyles();
+			syncAutoHide();
 			theaterHeader?.sync();
 			autoLike?.sync();
 			playerUI.updateControlIndicators();
@@ -10776,7 +10844,10 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 					videoEl.removeEventListener("durationchange", onEmbedVideoMetaChange);
 				}
 			}
+			unbindAutoHide?.();
+			unbindAutoHide = null;
 			videoEl = video;
+			syncAutoHide();
 			lastPlaybackSnapshot = null;
 			suppressedCurrentSeek = false;
 			if (!videoEl) return;
@@ -10993,6 +11064,7 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 			if (isEmbed) settings = Object.assign(incoming, { enabled: settings.enabled });
 			else settings = incoming;
 			applyOverlayStyles();
+			syncAutoHide();
 			theaterHeader?.sync();
 			autoLike?.sync();
 			playerUI.updateControlIndicators();

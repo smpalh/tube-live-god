@@ -10,6 +10,14 @@
   background-image: none !important;
 }
 
+.ytfc-controls-idle #player-controls,
+.ytfc-controls-idle
+  #movie_player
+  :is(.ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
 /* Danmaku Overlay Container (Compositor-driven WAAPI) */
 #ytfc-overlay {
   position: absolute;

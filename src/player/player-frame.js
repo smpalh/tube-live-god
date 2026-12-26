@@ -17,6 +17,7 @@ import { createGenerationalSet, extractVideoIdFromUrl, isWatchPagePath } from '.
 import { injectStyles } from '../styles/inject.js';
 import { createAutoLikeController } from './auto-like.js';
 import { createDanmakuEngine, getVideoBounds } from './danmaku-engine.js';
+import { bindEmbedAutoHide } from './embed-auto-hide.js';
 import { createMetricsCache } from './metrics-cache.js';
 import { createPlayerUIController } from './player-ui.js';
 import { createSettingsPanelController } from './settings-panel.js';
@@ -61,6 +62,16 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
 
   let playerEl = null;
   let videoEl = null;
+  let unbindAutoHide = null;
+
+  function syncAutoHide() {
+    if (isEmbed && settings.holodexAutoHide && videoEl) {
+      unbindAutoHide ??= bindEmbedAutoHide(videoEl);
+    } else {
+      unbindAutoHide?.();
+      unbindAutoHide = null;
+    }
+  }
   let overlayEl = null;
   let resizeObserver = null;
   let bootstrapObserver = null;
@@ -293,6 +304,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       postToChatFrame({ type: 'CHAT_DESIGN_SYNC', settings });
     }
     applyOverlayStyles();
+    syncAutoHide();
     theaterHeader?.sync();
     autoLike?.sync();
     playerUI.updateControlIndicators();
@@ -662,7 +674,10 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
         videoEl.removeEventListener('durationchange', onEmbedVideoMetaChange);
       }
     }
+    unbindAutoHide?.();
+    unbindAutoHide = null;
     videoEl = video;
+    syncAutoHide();
     lastPlaybackSnapshot = null;
     suppressedCurrentSeek = false;
     if (!videoEl) return;
@@ -948,6 +963,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
         settings = incoming;
       }
       applyOverlayStyles();
+      syncAutoHide();
       theaterHeader?.sync();
       autoLike?.sync();
       playerUI.updateControlIndicators();

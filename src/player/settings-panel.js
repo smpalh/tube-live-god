@@ -124,6 +124,8 @@ export function createSettingsPanelController({
       String(settings.disableHoverDimming),
     );
     panelRefs.disableHoverDimmingVal.textContent = settings.disableHoverDimming ? 'ON' : 'OFF';
+    panelRefs.holodexAutoHideSwitch.setAttribute('aria-checked', String(settings.holodexAutoHide));
+    panelRefs.holodexAutoHideVal.textContent = settings.holodexAutoHide ? 'ON' : 'OFF';
 
     panelRefs.autoLikeSubscribedSwitch.setAttribute(
       'aria-checked',
@@ -632,6 +634,11 @@ export function createSettingsPanelController({
       'ホバー時の暗転を無効化',
       '動画にマウスを重ねたとき、操作ボタンは表示したまま、映像にかかる影を消します。',
     );
+    const holodexAutoHide = buildOptimizerSwitchRow(
+      'holodexAutoHide',
+      '操作バーの非表示をYouTubeに合わせる',
+      '再生中、マウスを止めると約3秒後に、プレイヤーから離すとすぐにタイトルと操作バーを隠します。',
+    );
     const autoLikeSubscribed = buildOptimizerSwitchRow(
       'autoLikeSubscribed',
       '登録チャンネルを自動高評価',
@@ -1108,6 +1115,7 @@ export function createSettingsPanelController({
     const displayPane = el('div', { className: 'ytfc-tab-pane', role: 'tabpanel', hidden: '' }, [
       !isEmbed && autoLikeSubscribed.row,
       disableHoverDimming.row,
+      isEmbed && holodexAutoHide.row,
       !isEmbed && theaterHideHeader.row,
       !isEmbed && hideScrollbar.row,
       !isEmbed && chatPanelWidthRow,
@@ -1253,6 +1261,8 @@ export function createSettingsPanelController({
       hideScrollbarVal: hideScrollbar.valEl,
       disableHoverDimmingSwitch: disableHoverDimming.switchEl,
       disableHoverDimmingVal: disableHoverDimming.valEl,
+      holodexAutoHideSwitch: holodexAutoHide.switchEl,
+      holodexAutoHideVal: holodexAutoHide.valEl,
       autoLikeSubscribedSwitch: autoLikeSubscribed.switchEl,
       autoLikeSubscribedVal: autoLikeSubscribed.valEl,
       chatPanelWidthInput,

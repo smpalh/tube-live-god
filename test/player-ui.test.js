@@ -7,6 +7,7 @@ import {
   isNativeSubPanel,
 } from '../src/player/player-ui.js';
 import { DEFAULT_SETTINGS } from '../src/shared/constants.js';
+import { bindEmbedAutoHide } from '../src/player/embed-auto-hide.js';
 import { createSettingsPanelController } from '../src/player/settings-panel.js';
 
 function matchesSingleSelector(node, sel) {
@@ -417,7 +418,46 @@ describe('player-ui gear settings menu integration', () => {
     return { player, menu, mainPanel, mainPanelMenu, customPanel, syncSettingsPanelUI, ui };
   }
 
-  it('lets Holodex embeds toggle dimming without exposing watch-page settings', () => {
+  it('hides after three idle seconds or immediately on leaving the embed', () => {
+    vi.useFakeTimers();
+    const root = Object.assign(new EventTarget(), { classList: createMockNode().classList });
+    globalThis.document = Object.assign(new EventTarget(), {
+      documentElement: root,
+      querySelector: () => null,
+    });
+    const video = new EventTarget();
+    const hidden = () => root.classList.contains('ytfc-controls-idle');
+    const detach = bindEmbedAutoHide(video);
+    try {
+      document.dispatchEvent(new Event('mousemove'));
+      vi.advanceTimersByTime(2000);
+      document.dispatchEvent(new Event('mousemove'));
+      vi.advanceTimersByTime(2999);
+      expect(hidden()).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(hidden()).toBe(true);
+      document.dispatchEvent(new Event('mousemove'));
+      expect(hidden()).toBe(false);
+      root.dispatchEvent(new Event('mouseleave'));
+      expect(hidden()).toBe(true);
+      root.dispatchEvent(new Event('mouseenter'));
+      expect(hidden()).toBe(false);
+      video.paused = true;
+      video.dispatchEvent(new Event('pause'));
+      root.dispatchEvent(new Event('mouseleave'));
+      expect(hidden()).toBe(false);
+      video.paused = false;
+      document.dispatchEvent(new Event('mousemove'));
+      detach();
+      vi.advanceTimersByTime(3000);
+      root.dispatchEvent(new Event('mouseleave'));
+      expect(hidden()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets Holodex embeds toggle dimming and auto-hide without exposing watch-page settings', () => {
     const updateSettings = vi.fn();
     const panel = createSettingsPanelController({
       isEmbed: true,
@@ -429,7 +469,12 @@ describe('player-ui gear settings menu integration', () => {
     expect(tab.hasAttribute('hidden')).toBe(false);
     tab.dispatchEvent({ type: 'click', stopPropagation() {} });
     const pane = panel.querySelectorAll('[role="tabpanel"]').find((item) => !item.hidden);
-    expect(pane.querySelectorAll('[role="switch"]')).toHaveLength(1);
+    expect(pane.querySelectorAll('[role="switch"]')).toHaveLength(2);
+    pane.querySelector('[aria-label="操作バーの非表示をYouTubeに合わせる"]').dispatchEvent({
+      type: 'click',
+      stopPropagation() {},
+    });
+    expect(updateSettings).toHaveBeenCalledWith({ holodexAutoHide: true }, { refreshPanel: true });
     pane.querySelector('[aria-label="ホバー時の暗転を無効化"]').dispatchEvent({
       type: 'click',
       stopPropagation() {},

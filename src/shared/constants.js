@@ -118,6 +118,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   theaterHideHeader: true, // Auto-hide YouTube masthead in theater mode & reveal on top-edge hover
   hideScrollbar: true, // Hide scrollbars on watch pages & live chat so full width is usable
   disableHoverDimming: false,
+  holodexAutoHide: false,
   autoLikeSubscribed: true, // Auto-like videos and live streams from subscribed channels
   chatPanelWidth: DEFAULT_CHAT_PANEL_WIDTH, // 240..600 px (402 = YouTube default width)
   // Virtual Chat Appearance Settings
