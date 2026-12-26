@@ -10,7 +10,7 @@ import {
   shouldShowFlowMessage,
   writeVirtualChatModeHint,
 } from '../shared/settings.js';
-import { clamp } from '../shared/utils.js';
+import { clamp, isEmbeddedInHolodex, isHolodexOriginUrl } from '../shared/utils.js';
 import { createChatHeaderMenuController } from './chat-header-menu.js';
 import { parseBoostEntry, parseStandardEntry } from './dom-parser.js';
 import { createVirtualChatController } from './virtual-chat.js';
@@ -36,6 +36,13 @@ function isEmbeddedInSameOriginYouTube() {
     }
   }
   return true;
+}
+
+export function handleHolodexProgress(event, parentWindow, virtualChat) {
+  if (event.source !== parentWindow || !isHolodexOriginUrl(event.origin)) return;
+  const seconds = event.data?.['yt-player-video-progress'];
+  if (!Number.isFinite(seconds) || seconds < 0) return;
+  virtualChat.syncPlaybackClock({ currentTimeMs: Math.round(seconds * 1000), progressOnly: true });
 }
 
 export function initChatFrame({ chatInterceptor = null, initialSettings = null } = {}) {
@@ -135,6 +142,13 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
     });
     activeVirtualChat = virtualChat;
 
+    const embeddedReplay =
+      window.self !== window.top && window.location.pathname.startsWith('/live_chat_replay');
+    if (embeddedReplay && isEmbeddedInHolodex()) {
+      // Hold the initial queue even if the player takes longer than the fallback timeout to load.
+      virtualChat.syncPlaybackClock({ currentTimeMs: 0, progressOnly: true });
+    }
+
     chatInterceptor.setConsumer((payload) => {
       virtualChat.handleInterceptedPayload(payload);
     });
@@ -212,6 +226,12 @@ export function initChatFrame({ chatInterceptor = null, initialSettings = null }
       } catch {
         // Ignore if parent unavailable
       }
+    }
+    if (embeddedReplay) {
+      // Holodex supplies progress, but must not receive chat batches or control settings.
+      window.addEventListener('message', (event) => {
+        handleHolodexProgress(event, window.parent, virtualChat);
+      });
     }
 
     document.addEventListener('visibilitychange', () => {

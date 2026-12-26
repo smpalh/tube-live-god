@@ -9,6 +9,7 @@ import {
   parseVirtualChatItem,
 } from '../src/chat/chat-data-parser.js';
 import { installLiveChatInterceptor } from '../src/chat/chat-interceptor.js';
+import { handleHolodexProgress } from '../src/chat/chat-frame.js';
 import { createChatHistoryModel, createVirtualChatController } from '../src/chat/virtual-chat.js';
 import { initOptimizers } from '../src/optimizer/bootstrap.js';
 import { installCpuTamer } from '../src/optimizer/cpu-tamer.js';
@@ -1238,6 +1239,60 @@ describe('virtual chat auto-scroll stability', () => {
       expect(vc.getStats().renderedDomRows).toBe(12);
       expect(view.scrollTop).toBe(304);
       expect(env.animations).toHaveLength(2);
+    } finally {
+      vc?.destroy();
+      vi.useRealTimers();
+      vi.resetModules();
+    }
+  });
+
+  it('follows only Holodex parent progress, including pauses and rewinds', async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    let vc;
+    try {
+      const { createVirtualChatController: createController } =
+        await import('../src/chat/virtual-chat.js');
+      const env = createMockVirtualChatDom();
+      vc = createController({ doc: env.doc, shouldSendFlow: () => false });
+      vc.start();
+      const parent = {};
+      const progress = (seconds, origin = 'https://holodex.net', source = parent) =>
+        handleHolodexProgress(
+          { source, origin, data: { 'yt-player-video-progress': seconds } },
+          parent,
+          vc,
+        );
+      const push = () =>
+        vc.handleInterceptedPayload({
+          source: 'get_live_chat_replay',
+          replayAdds: [11000, 10000].map((offsetMs) => ({
+            offsetMs,
+            item: {
+              id: String(offsetMs),
+              kind: 'normal',
+              runs: [{ t: 'text', v: String(offsetMs) }],
+            },
+          })),
+        });
+      const rows = () => vc.getStats().renderedDomRows;
+      push();
+      progress(10);
+      progress(11, 'https://fakeholodex.net');
+      progress(11, 'https://holodex.net', {});
+      progress('11');
+      vi.advanceTimersByTime(5000);
+      expect(rows()).toBe(1);
+      progress(11);
+      vi.advanceTimersByTime(200);
+      expect(rows()).toBe(2);
+      progress(2);
+      push();
+      vi.advanceTimersByTime(200);
+      expect(rows()).toBe(0);
+      progress(10);
+      vi.advanceTimersByTime(200);
+      expect(rows()).toBe(1);
     } finally {
       vc?.destroy();
       vi.useRealTimers();

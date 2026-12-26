@@ -685,6 +685,7 @@ export function createVirtualChatController({
   let clockBasePerfMs = 0;
   let clockRate = 1;
   let clockPaused = false;
+  let clockProgressOnly = false;
   let lastFlowSentAt = 0;
 
   function ensureStyleInjected() {
@@ -1431,7 +1432,7 @@ export function createVirtualChatController({
   const MAX_REPLAY_FLOW_BURST = 32;
 
   function getCurrentReplayTimeMs() {
-    if (clockPaused || clockBasePerfMs === 0) return clockBaseVideoMs;
+    if (clockPaused || clockProgressOnly || clockBasePerfMs === 0) return clockBaseVideoMs;
     return clockBaseVideoMs + (performance.now() - clockBasePerfMs) * clockRate;
   }
 
@@ -1537,17 +1538,27 @@ export function createVirtualChatController({
       replayCursor = 0;
     }
 
-    if (replayCursor < replayQueue.length && !clockPaused) {
+    if (replayCursor < replayQueue.length && !clockPaused && !clockProgressOnly) {
       const nextOffsetMs = replayQueue[replayCursor].offsetMs;
       const waitMs = Math.max(40, Math.min(500, Math.round((nextOffsetMs - curMs) / clockRate)));
       replayTickTimerId = nativeSetTimeout(drainReplayQueue, waitMs);
     }
   }
 
-  function syncPlaybackClock({ currentTimeMs, playbackRate = 1, paused = false }) {
+  function syncPlaybackClock({
+    currentTimeMs,
+    playbackRate = 1,
+    paused = false,
+    progressOnly = false,
+  }) {
     if (!Number.isFinite(currentTimeMs)) return;
     clearFallbackClockTimer();
     const prevMs = hasPlaybackSync ? getCurrentReplayTimeMs() : currentTimeMs;
+    // Holodex stops posting when paused and sends no separate seek events.
+    if (progressOnly && currentTimeMs < prevMs - 2500) {
+      handleSeek('seeking', currentTimeMs);
+    }
+    clockProgressOnly = progressOnly;
     hasPlaybackSync = true;
     clockBaseVideoMs = currentTimeMs;
     clockBasePerfMs = performance.now();
