@@ -2,7 +2,7 @@
 // @name         YouTube Live God (Lightweight Engine + Flow Chat)
 // @name:ja      YouTube Live 軽量化＋フローチャット統合版
 // @namespace    https://github.com/youtube-flow-chat
-// @version      3.2.5
+// @version      3.3.0
 // @updateURL    https://raw.githubusercontent.com/smpalh/tube-live-god/main/dist/youtube-flow-chat.user.js
 // @downloadURL  https://raw.githubusercontent.com/smpalh/tube-live-god/main/dist/youtube-flow-chat.user.js
 // @description  Unified YouTube Live performance optimizer (virtual-scroll lightweight chat, rAF timer tamer, resource lock unholder, render/memory optimization) and Niconico-style flowing chat with Holodex embed support.
@@ -122,15 +122,15 @@
 			value: 100
 		},
 		{
-			label: "75%（上部 3/4）",
+			label: "75%",
 			value: 75
 		},
 		{
-			label: "50%（上半分）",
+			label: "50%",
 			value: 50
 		},
 		{
-			label: "35%（上部 1/3）",
+			label: "35%",
 			value: 35
 		}
 	];
@@ -149,6 +149,7 @@
 		customEmojiOpacity: .9,
 		duration: 6,
 		displayArea: 100,
+		flowAlign: "top",
 		optVirtualChat: true,
 		optLowCpu: true,
 		optCpuTamer: true,
@@ -414,6 +415,7 @@
 		s.customEmojiOpacity = clamp(Number.isFinite(Number(s.customEmojiOpacity)) ? Number(s.customEmojiOpacity) : DEFAULT_SETTINGS.customEmojiOpacity, 0, 1);
 		s.duration = clamp(Number(s.duration) || DEFAULT_SETTINGS.duration, 3, 12);
 		s.displayArea = clamp(Number(s.displayArea) || DEFAULT_SETTINGS.displayArea, 25, 100);
+		s.flowAlign = s.flowAlign === "bottom" ? "bottom" : "top";
 		s.optVirtualChat = Boolean(s.optVirtualChat);
 		s.optLowCpu = Boolean(s.optLowCpu);
 		s.optCpuTamer = Boolean(s.optCpuTamer);
@@ -7231,6 +7233,17 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 	}
 	// src/player/danmaku-engine.js
 	var PREVIEW_CUSTOM_EMOJI_URI = "data:image/svg+xml;charset=utf-8," + encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 28 28\"><circle cx=\"14\" cy=\"14\" r=\"13\" fill=\"#ffca28\" stroke=\"#222\" stroke-width=\"1.5\"/><circle cx=\"9.5\" cy=\"11.5\" r=\"2\" fill=\"#222\"/><circle cx=\"18.5\" cy=\"11.5\" r=\"2\" fill=\"#222\"/><path d=\"M8.5 16.5c1.5 3 9.5 3 11 0\" fill=\"none\" stroke=\"#222\" stroke-width=\"2\" stroke-linecap=\"round\"/></svg>");
+	function getVideoBounds(width, height, video) {
+		if (!video?.videoWidth || !video.videoHeight) return {
+			width,
+			height
+		};
+		const scale = Math.min(width / video.videoWidth, height / video.videoHeight);
+		return {
+			width: Math.round(video.videoWidth * scale),
+			height: Math.round(video.videoHeight * scale)
+		};
+	}
 	function createDanmakuEngine({ getSettings, getPlayerEl, getVideoEl, getOverlayEl, ensurePlayerDimensions, getComputedFontSizePx, metricsCache }) {
 		let timelineTimeMs = 0;
 		let timelineAnchorPerf = 0;
@@ -7373,8 +7386,8 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 			const fontPx = getComputedFontSizePx();
 			const fontFamily = getMemoizedFontFamily(settings);
 			const laneHeight = Math.round(fontPx * 1.32);
-			const topPadding = Math.max(6, Math.round(fontPx * .25));
-			const usableHeight = Math.max(laneHeight, playerHeight * (settings.displayArea / 100) - topPadding);
+			const edgePadding = Math.max(6, Math.round(fontPx * .25));
+			const usableHeight = Math.max(laneHeight, playerHeight * (settings.displayArea / 100) - edgePadding);
 			const laneCount = Math.max(1, Math.floor(usableHeight / laneHeight));
 			const gapPx = Math.max(18, Math.round(fontPx * .65));
 			const durationMs = settings.duration * 1e3;
@@ -7397,7 +7410,8 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 				const itemWidth = metricsCache.estimateCommentWidth(msg, fontPx, fontFamily);
 				const delayMs = !isPreview && Number.isFinite(msg.delayMs) ? clamp(msg.delayMs, 0, 600) : 0;
 				const lane = pickLane(itemWidth, durationMs, delayMs, laneCount, gapPx, playerWidth, tNow, perfNow);
-				const topY = topPadding + lane * laneHeight;
+				const offset = edgePadding + lane * laneHeight;
+				const topY = settings.flowAlign === "bottom" ? playerHeight - offset - laneHeight : offset;
 				const built = buildCommentElement(msg, fontPx, settings, metricsCache);
 				const record = {
 					el: built.el,
@@ -8372,6 +8386,7 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 			panelRefs.durationRange.value = String(settings.duration);
 			panelRefs.durationVal.textContent = `${settings.duration.toFixed(1)}秒`;
 			panelRefs.areaSelect.value = String(settings.displayArea);
+			panelRefs.alignSelect.value = settings.flowAlign;
 			panelRefs.optVirtualChatSwitch.setAttribute("aria-checked", String(settings.optVirtualChat));
 			panelRefs.optVirtualChatVal.textContent = settings.optVirtualChat ? "ON" : "OFF";
 			panelRefs.optLowCpuSwitch.setAttribute("aria-checked", String(settings.optLowCpu));
@@ -8710,6 +8725,26 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 				className: "ytfc-label",
 				textContent: "表示領域"
 			}), areaSelect]);
+			const alignSelect = el("select", {
+				className: "ytfc-select",
+				"aria-label": "表示位置",
+				onChange: (e) => {
+					updateSettings({ flowAlign: e.target.value }, {
+						preview: true,
+						refreshPanel: true
+					});
+				}
+			}, [el("option", {
+				value: "top",
+				textContent: "上詰め"
+			}), el("option", {
+				value: "bottom",
+				textContent: "下詰め"
+			})]);
+			const alignRow = el("div", { className: "ytfc-row" }, [el("div", {
+				className: "ytfc-label",
+				textContent: "表示位置"
+			}), alignSelect]);
 			const actionsRow = el("div", { className: "ytfc-actions" }, [el("button", {
 				type: "button",
 				className: "ytfc-btn",
@@ -9127,6 +9162,7 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 				standardEmojiOpacityRow,
 				customEmojiOpacityRow,
 				durationRow,
+				alignRow,
 				areaRow,
 				actionsRow
 			]);
@@ -9281,6 +9317,7 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 				durationRange,
 				durationVal,
 				areaSelect,
+				alignSelect,
 				optVirtualChatSwitch: optVirtualChat.switchEl,
 				optVirtualChatVal: optVirtualChat.valEl,
 				optLowCpuSwitch: optLowCpu.switchEl,
@@ -10272,6 +10309,7 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 		let videoChangeRecheckTimer = null;
 		let playerWidth = 0;
 		let playerHeight = 0;
+		let videoBounds = null;
 		let chatFrameEl = null;
 		let chatFrameWindow = null;
 		let chatFrameIsReplay = null;
@@ -10295,12 +10333,18 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 		const metricsCache = createMetricsCache();
 		function getComputedFontSizePx() {
 			if (settings.sizeMode === "fixed") return settings.fontSize;
-			return Math.max(12, Math.round((playerHeight || 720) * (settings.fontSize / 720)));
+			const h = videoBounds?.height || 720;
+			return Math.max(12, Math.round(h * (settings.fontSize / 720)));
 		}
 		function applyOverlayStyles(force = false) {
 			if (!overlayEl) return;
+			const bounds = getVideoBounds(playerWidth, playerHeight, videoEl);
+			const inset = `${(playerHeight - bounds.height) / 2}px ${(playerWidth - bounds.width) / 2}px`;
+			videoBounds = bounds;
 			if (force || !overlayStyleCache || overlayStyleCache.el !== overlayEl) overlayStyleCache = {
 				el: overlayEl,
+				inset: null,
+				flowAlign: settings.flowAlign,
 				enabled: null,
 				fontFamily: null,
 				fontSize: null,
@@ -10311,6 +10355,14 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 				shadowSize: null
 			};
 			const c = overlayStyleCache;
+			if (c.inset !== inset) {
+				c.inset = inset;
+				overlayEl.style.inset = inset;
+			}
+			if (c.flowAlign !== settings.flowAlign) {
+				c.flowAlign = settings.flowAlign;
+				danmaku.clearAllComments();
+			}
 			if (c.enabled !== settings.enabled) {
 				c.enabled = settings.enabled;
 				overlayEl.classList.toggle("ytfc-hidden", !settings.enabled);
@@ -10359,10 +10411,7 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 				if (playerWidth <= 0 || playerHeight <= 0) return null;
 				applyOverlayStyles();
 			}
-			return {
-				width: playerWidth,
-				height: playerHeight
-			};
+			return videoBounds;
 		}
 		const danmaku = createDanmakuEngine({
 			getSettings: () => settings,
@@ -10684,6 +10733,9 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 			if (!wasSuppressed) notifyChatFrameSeek("seeked", Number.isFinite(targetSec) ? Math.round(targetSec * 1e3) : null);
 			postPlaybackSync(true);
 		}
+		function onVideoResize() {
+			applyOverlayStyles();
+		}
 		function bindVideoEvents(video) {
 			if (videoEl === video) return;
 			if (videoEl) {
@@ -10695,6 +10747,8 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 				videoEl.removeEventListener("timeupdate", onVideoTimeUpdate);
 				videoEl.removeEventListener("seeking", onVideoSeeking);
 				videoEl.removeEventListener("seeked", onVideoSeeked);
+				videoEl.removeEventListener("resize", onVideoResize);
+				videoEl.removeEventListener("loadedmetadata", onVideoResize);
 				if (isEmbed) {
 					videoEl.removeEventListener("emptied", onEmbedVideoMetaChange);
 					videoEl.removeEventListener("loadedmetadata", onEmbedVideoMetaChange);
@@ -10713,6 +10767,8 @@ html.ytfc-hide-scrollbar :is(ytd-watch-flexy, ytd-watch-grid) {
 			videoEl.addEventListener("timeupdate", onVideoTimeUpdate);
 			videoEl.addEventListener("seeking", onVideoSeeking);
 			videoEl.addEventListener("seeked", onVideoSeeked);
+			videoEl.addEventListener("resize", onVideoResize);
+			videoEl.addEventListener("loadedmetadata", onVideoResize);
 			if (isEmbed) {
 				videoEl.addEventListener("emptied", onEmbedVideoMetaChange);
 				videoEl.addEventListener("loadedmetadata", onEmbedVideoMetaChange);

@@ -16,7 +16,7 @@ import {
 import { createGenerationalSet, extractVideoIdFromUrl, isWatchPagePath } from '../shared/utils.js';
 import { injectStyles } from '../styles/inject.js';
 import { createAutoLikeController } from './auto-like.js';
-import { createDanmakuEngine } from './danmaku-engine.js';
+import { createDanmakuEngine, getVideoBounds } from './danmaku-engine.js';
 import { createMetricsCache } from './metrics-cache.js';
 import { createPlayerUIController } from './player-ui.js';
 import { createSettingsPanelController } from './settings-panel.js';
@@ -70,6 +70,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
 
   let playerWidth = 0;
   let playerHeight = 0;
+  let videoBounds = null;
   let chatFrameEl = null;
   let chatFrameWindow = null;
   let chatFrameIsReplay = null;
@@ -102,15 +103,20 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     if (settings.sizeMode === 'fixed') {
       return settings.fontSize;
     }
-    const h = playerHeight || 720;
+    const h = videoBounds?.height || 720;
     return Math.max(12, Math.round(h * (settings.fontSize / 720)));
   }
 
   function applyOverlayStyles(force = false) {
     if (!overlayEl) return;
+    const bounds = getVideoBounds(playerWidth, playerHeight, videoEl);
+    const inset = `${(playerHeight - bounds.height) / 2}px ${(playerWidth - bounds.width) / 2}px`;
+    videoBounds = bounds;
     if (force || !overlayStyleCache || overlayStyleCache.el !== overlayEl) {
       overlayStyleCache = {
         el: overlayEl,
+        inset: null,
+        flowAlign: settings.flowAlign,
         enabled: null,
         fontFamily: null,
         fontSize: null,
@@ -123,6 +129,14 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     }
 
     const c = overlayStyleCache;
+    if (c.inset !== inset) {
+      c.inset = inset;
+      overlayEl.style.inset = inset;
+    }
+    if (c.flowAlign !== settings.flowAlign) {
+      c.flowAlign = settings.flowAlign;
+      danmaku.clearAllComments();
+    }
     if (c.enabled !== settings.enabled) {
       c.enabled = settings.enabled;
       overlayEl.classList.toggle('ytfc-hidden', !settings.enabled);
@@ -191,7 +205,7 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       if (playerWidth <= 0 || playerHeight <= 0) return null;
       applyOverlayStyles();
     }
-    return { width: playerWidth, height: playerHeight };
+    return videoBounds;
   }
 
   const danmaku = createDanmakuEngine({
@@ -620,6 +634,10 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     postPlaybackSync(true);
   }
 
+  function onVideoResize() {
+    applyOverlayStyles();
+  }
+
   function bindVideoEvents(video) {
     if (videoEl === video) return;
     if (videoEl) {
@@ -631,6 +649,8 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
       videoEl.removeEventListener('timeupdate', onVideoTimeUpdate);
       videoEl.removeEventListener('seeking', onVideoSeeking);
       videoEl.removeEventListener('seeked', onVideoSeeked);
+      videoEl.removeEventListener('resize', onVideoResize);
+      videoEl.removeEventListener('loadedmetadata', onVideoResize);
       if (isEmbed) {
         videoEl.removeEventListener('emptied', onEmbedVideoMetaChange);
         videoEl.removeEventListener('loadedmetadata', onEmbedVideoMetaChange);
@@ -650,6 +670,8 @@ export function initPlayerFrame({ isEmbed = false, onOptimizerSettingsChange = n
     videoEl.addEventListener('timeupdate', onVideoTimeUpdate);
     videoEl.addEventListener('seeking', onVideoSeeking);
     videoEl.addEventListener('seeked', onVideoSeeked);
+    videoEl.addEventListener('resize', onVideoResize);
+    videoEl.addEventListener('loadedmetadata', onVideoResize);
     if (isEmbed) {
       videoEl.addEventListener('emptied', onEmbedVideoMetaChange);
       videoEl.addEventListener('loadedmetadata', onEmbedVideoMetaChange);

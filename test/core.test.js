@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 
 import {
   argbIntToCssColor,
@@ -8,6 +8,7 @@ import {
   parseInnerTubeContinuations,
 } from '../src/embed/innertube-parser.js';
 import { isUnicodeEmojiSegment } from '../src/player/comment-builder.js';
+import { createDanmakuEngine, getVideoBounds } from '../src/player/danmaku-engine.js';
 import { makeWidthCacheKey } from '../src/player/metrics-cache.js';
 import { DEFAULT_SETTINGS } from '../src/shared/constants.js';
 import {
@@ -25,7 +26,51 @@ import {
   normalizeRuns,
 } from '../src/shared/utils.js';
 
+it('fits the overlay inside letterboxed and pillarboxed players', () => {
+  const video = { videoWidth: 1920, videoHeight: 1080 };
+  expect(getVideoBounds(960, 720, video)).toEqual({ width: 960, height: 540 });
+  expect(getVideoBounds(1200, 540, video)).toEqual({ width: 960, height: 540 });
+  expect(getVideoBounds(960, 720, null)).toEqual({ width: 960, height: 720 });
+});
+
+it('fills the bottom half of the video upwards from the last row', () => {
+  const starts = [];
+  const node = () => ({
+    appendChild() {},
+    animate([start]) {
+      starts.push(start.transform);
+      return {};
+    },
+  });
+  vi.stubGlobal('document', { createDocumentFragment: node });
+  try {
+    const engine = createDanmakuEngine({
+      getSettings: () => sanitizeSettings({ flowAlign: 'bottom', displayArea: 50 }),
+      getPlayerEl: node,
+      getOverlayEl: node,
+      getVideoEl: () => null,
+      ensurePlayerDimensions: () => ({ width: 256, height: 144 }),
+      getComputedFontSizePx: () => 24,
+      metricsCache: { estimateCommentWidth: () => 80, acquirePlainTextNode: node },
+    });
+    const msg = { kind: 'normal', runs: [{ t: 'text', v: '草' }] };
+    engine.enqueueComments([msg, msg, msg]);
+    expect(starts).toEqual([
+      'translate3d(256px, 106px, 0)',
+      'translate3d(256px, 74px, 0)',
+      'translate3d(256px, 106px, 0)',
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe('settings', () => {
+  it('defaults to top alignment and preserves bottom alignment', () => {
+    expect(sanitizeSettings({}).flowAlign).toBe('top');
+    expect(sanitizeSettings({ flowAlign: 'bottom' }).flowAlign).toBe('bottom');
+  });
+
   it('clamps and validates values in sanitizeSettings', () => {
     const s = sanitizeSettings({
       enabled: 0,

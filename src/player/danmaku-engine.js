@@ -23,6 +23,15 @@ const PREVIEW_CUSTOM_EMOJI_URI =
       '</svg>',
   );
 
+export function getVideoBounds(width, height, video) {
+  if (!video?.videoWidth || !video.videoHeight) return { width, height };
+  const scale = Math.min(width / video.videoWidth, height / video.videoHeight);
+  return {
+    width: Math.round(video.videoWidth * scale),
+    height: Math.round(video.videoHeight * scale),
+  };
+}
+
 export function createDanmakuEngine({
   getSettings,
   getPlayerEl,
@@ -157,7 +166,7 @@ export function createDanmakuEngine({
 
     const velocity = (playerWidth + itemWidth + 16) / durationMs;
 
-    // Pass 1: find topmost collision-free lane (pure JS timeline arithmetic — zero C++ bindings)
+    // Pass 1: find the first collision-free lane from the selected edge.
     for (let i = 0; i < laneCount; i++) {
       const prev = laneLastItem[i];
       if (!prev || prev.finished) {
@@ -242,10 +251,10 @@ export function createDanmakuEngine({
     const fontPx = getComputedFontSizePx();
     const fontFamily = getMemoizedFontFamily(settings);
     const laneHeight = Math.round(fontPx * 1.32);
-    const topPadding = Math.max(6, Math.round(fontPx * 0.25));
+    const edgePadding = Math.max(6, Math.round(fontPx * 0.25));
     const usableHeight = Math.max(
       laneHeight,
-      playerHeight * (settings.displayArea / 100) - topPadding,
+      playerHeight * (settings.displayArea / 100) - edgePadding,
     );
     const laneCount = Math.max(1, Math.floor(usableHeight / laneHeight));
     const gapPx = Math.max(18, Math.round(fontPx * 0.65));
@@ -283,7 +292,8 @@ export function createDanmakuEngine({
         tNow,
         perfNow,
       );
-      const topY = topPadding + lane * laneHeight;
+      const offset = edgePadding + lane * laneHeight;
+      const topY = settings.flowAlign === 'bottom' ? playerHeight - offset - laneHeight : offset;
       const built = buildCommentElement(msg, fontPx, settings, metricsCache);
 
       const record = {

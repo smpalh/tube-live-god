@@ -86,9 +86,9 @@ export const COLOR_PRESETS = [
 
 export const AREA_PRESETS = [
   { label: '100%（全画面）', value: 100 },
-  { label: '75%（上部 3/4）', value: 75 },
-  { label: '50%（上半分）', value: 50 },
-  { label: '35%（上部 1/3）', value: 35 },
+  { label: '75%', value: 75 },
+  { label: '50%', value: 50 },
+  { label: '35%', value: 35 },
 ];
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -106,6 +106,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   customEmojiOpacity: 0.9, // 0.0..1.0 (YouTube custom emojis)
   duration: 6.0, // 3.0..12.0 seconds
   displayArea: 100, // 35..100 %
+  flowAlign: 'top',
   // Lightweighting Optimizer Settings
   optVirtualChat: true, // Replace Polymer /live_chat list with lightweight DOM list + direct Flow Chat bridge
   optLowCpu: true, // Limit simultaneous overlay animations on busy streams

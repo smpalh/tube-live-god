@@ -82,6 +82,7 @@ export function sanitizeSettings(raw) {
   );
   s.duration = clamp(Number(s.duration) || DEFAULT_SETTINGS.duration, 3.0, 12.0);
   s.displayArea = clamp(Number(s.displayArea) || DEFAULT_SETTINGS.displayArea, 25, 100);
+  s.flowAlign = s.flowAlign === 'bottom' ? 'bottom' : 'top';
   s.optVirtualChat = Boolean(s.optVirtualChat);
   s.optLowCpu = Boolean(s.optLowCpu);
   s.optCpuTamer = Boolean(s.optCpuTamer);

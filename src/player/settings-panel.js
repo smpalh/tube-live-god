@@ -84,6 +84,7 @@ export function createSettingsPanelController({
     panelRefs.durationVal.textContent = `${settings.duration.toFixed(1)}秒`;
 
     panelRefs.areaSelect.value = String(settings.displayArea);
+    panelRefs.alignSelect.value = settings.flowAlign;
 
     panelRefs.optVirtualChatSwitch.setAttribute('aria-checked', String(settings.optVirtualChat));
     panelRefs.optVirtualChatVal.textContent = settings.optVirtualChat ? 'ON' : 'OFF';
@@ -511,6 +512,25 @@ export function createSettingsPanelController({
     const areaRow = el('div', { className: 'ytfc-row' }, [
       el('div', { className: 'ytfc-label', textContent: '表示領域' }),
       areaSelect,
+    ]);
+
+    const alignSelect = el(
+      'select',
+      {
+        className: 'ytfc-select',
+        'aria-label': '表示位置',
+        onChange: (e) => {
+          updateSettings({ flowAlign: e.target.value }, { preview: true, refreshPanel: true });
+        },
+      },
+      [
+        el('option', { value: 'top', textContent: '上詰め' }),
+        el('option', { value: 'bottom', textContent: '下詰め' }),
+      ],
+    );
+    const alignRow = el('div', { className: 'ytfc-row' }, [
+      el('div', { className: 'ytfc-label', textContent: '表示位置' }),
+      alignSelect,
     ]);
 
     // 9. Footer Actions (Test Comment & Reset)
@@ -1051,6 +1071,7 @@ export function createSettingsPanelController({
       standardEmojiOpacityRow,
       customEmojiOpacityRow,
       durationRow,
+      alignRow,
       areaRow,
       actionsRow,
     ]);
@@ -1203,6 +1224,7 @@ export function createSettingsPanelController({
       durationRange,
       durationVal,
       areaSelect,
+      alignSelect,
       optVirtualChatSwitch: optVirtualChat.switchEl,
       optVirtualChatVal: optVirtualChat.valEl,
       optLowCpuSwitch: optLowCpu.switchEl,
