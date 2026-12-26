@@ -92,6 +92,7 @@ export function sanitizeSettings(raw) {
   s.optHideChatAvatars = Boolean(s.optHideChatAvatars);
   s.theaterHideHeader = Boolean(s.theaterHideHeader);
   s.hideScrollbar = Boolean(s.hideScrollbar);
+  s.disableHoverDimming = Boolean(s.disableHoverDimming);
   s.autoLikeSubscribed = Boolean(s.autoLikeSubscribed);
   s.chatPanelWidth = Math.round(
     clamp(

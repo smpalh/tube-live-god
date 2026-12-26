@@ -1,4 +1,9 @@
 /* Danmaku Overlay Container (Compositor-driven WAAPI) */
+#movie_player.ytfc-no-hover-dimming .ytp-gradient-top,
+#movie_player.ytfc-no-hover-dimming .ytp-gradient-bottom {
+  display: none !important;
+}
+
 #ytfc-overlay {
   position: absolute;
   inset: 0;

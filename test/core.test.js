@@ -84,6 +84,7 @@ describe('settings', () => {
       duration: 20,
       displayArea: 10,
       autoLikeSubscribed: 0,
+      disableHoverDimming: 1,
     });
 
     expect(s.enabled).toBe(false);
@@ -97,6 +98,8 @@ describe('settings', () => {
     expect(s.duration).toBe(12);
     expect(s.displayArea).toBe(25);
     expect(s.autoLikeSubscribed).toBe(false);
+    expect(s.disableHoverDimming).toBe(true);
+    expect(sanitizeSettings({}).disableHoverDimming).toBe(false);
     expect(DEFAULT_SETTINGS.autoLikeSubscribed).toBe(true);
   });
 

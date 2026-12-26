@@ -119,6 +119,12 @@ export function createSettingsPanelController({
     panelRefs.hideScrollbarSwitch.setAttribute('aria-checked', String(settings.hideScrollbar));
     panelRefs.hideScrollbarVal.textContent = settings.hideScrollbar ? 'ON' : 'OFF';
 
+    panelRefs.disableHoverDimmingSwitch.setAttribute(
+      'aria-checked',
+      String(settings.disableHoverDimming),
+    );
+    panelRefs.disableHoverDimmingVal.textContent = settings.disableHoverDimming ? 'ON' : 'OFF';
+
     panelRefs.autoLikeSubscribedSwitch.setAttribute(
       'aria-checked',
       String(settings.autoLikeSubscribed),
@@ -621,6 +627,11 @@ export function createSettingsPanelController({
       'スクロールバーを非表示',
       '視聴ページ右端のスクロールバーを非表示にして画面の削れを防ぎます（ホイールやキーボードで通常どおりスクロールできます）。',
     );
+    const disableHoverDimming = buildOptimizerSwitchRow(
+      'disableHoverDimming',
+      'ホバー時の暗転を無効化',
+      '動画にマウスを重ねたとき、操作ボタンは表示したまま、映像の上下にかかる影を消します。',
+    );
     const autoLikeSubscribed = buildOptimizerSwitchRow(
       'autoLikeSubscribed',
       '登録チャンネルを自動高評価',
@@ -719,6 +730,7 @@ export function createSettingsPanelController({
           {
             theaterHideHeader: DEFAULT_SETTINGS.theaterHideHeader,
             hideScrollbar: DEFAULT_SETTINGS.hideScrollbar,
+            disableHoverDimming: DEFAULT_SETTINGS.disableHoverDimming,
             autoLikeSubscribed: DEFAULT_SETTINGS.autoLikeSubscribed,
             chatPanelWidth: DEFAULT_SETTINGS.chatPanelWidth,
           },
@@ -1095,6 +1107,7 @@ export function createSettingsPanelController({
 
     const displayPane = el('div', { className: 'ytfc-tab-pane', role: 'tabpanel', hidden: '' }, [
       autoLikeSubscribed.row,
+      disableHoverDimming.row,
       theaterHideHeader.row,
       hideScrollbar.row,
       chatPanelWidthRow,
@@ -1241,6 +1254,8 @@ export function createSettingsPanelController({
       theaterHideHeaderVal: theaterHideHeader.valEl,
       hideScrollbarSwitch: hideScrollbar.switchEl,
       hideScrollbarVal: hideScrollbar.valEl,
+      disableHoverDimmingSwitch: disableHoverDimming.switchEl,
+      disableHoverDimmingVal: disableHoverDimming.valEl,
       autoLikeSubscribedSwitch: autoLikeSubscribed.switchEl,
       autoLikeSubscribedVal: autoLikeSubscribed.valEl,
       chatPanelWidthInput,
